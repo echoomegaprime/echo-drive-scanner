@@ -182,7 +182,9 @@ def render_migration(data: dict[str, Any], base_url: str = BASE_URL) -> str:
             "target_url": target_url,
             "target_method": method,
             "args_mode": args_mode,
-            "target_node": "hammer",
+            # The FORGE SDK gate performs the outbound HTTP dispatch to HAMMER.
+            # Tier-2 node-affinity checks therefore bind to the envoy node.
+            "target_node": "forge",
             "input": input_json,
             "output": output_json,
             "scope": metadata["scope"],
@@ -202,7 +204,7 @@ def render_migration(data: dict[str, Any], base_url: str = BASE_URL) -> str:
                     ") VALUES (",
                     f"  {sql_literal(values['id'])}, {sql_literal(values['description'])}, 'http',",
                     f"  {sql_literal(values['target_url'])}, {sql_literal(values['target_method'])},",
-                    f"  {sql_literal(values['args_mode'])}, 'hammer',",
+                    f"  {sql_literal(values['args_mode'])}, {sql_literal(values['target_node'])},",
                     f"  {sql_literal(values['input'])}::jsonb, {sql_literal(values['output'])}::jsonb,",
                     f"  {sql_literal(values['scope'])}, 1.0, {values['tier']}, 2, false, 'amber',",
                     "  true, true, 'active', '[]'::jsonb,",

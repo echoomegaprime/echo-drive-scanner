@@ -85,6 +85,8 @@ def test_scan_route_is_direct_and_no_stale_router_path_remains() -> None:
     migration = render_migration(data)
     assert "/sdk/drivescan/scan" not in migration
     assert "http://100.85.253.44:8460/api/scan/start" in migration
+    assert "'json_body', 'forge'" in migration
+    assert "'json_body', 'hammer'" not in migration
 
 
 def test_cancel_contract_requires_auditable_reason() -> None:

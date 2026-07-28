@@ -22,6 +22,7 @@ from starlette.requests import Request
 
 from config import LOG_DIR, PROJECT_ROOT, ScanConfig, validate_scan_path
 from dashboard.api_models import (
+    DatabasesQueryRequest,
     RecommendationExecuteRequest,
     ScanCancelRequest,
     ScanStartRequest,
@@ -30,9 +31,12 @@ from dashboard.security import (
     API_VERSION,
     authorized_client,
     max_request_bytes,
+    public_connection_record,
+    public_database_record,
     public_file_record,
     public_function_record,
     public_proposal,
+    public_scan_record,
 )
 from storage.db import IntelligenceDB
 from storage.models import Recommendation, ScanProgress
@@ -354,21 +358,21 @@ def create_app(
         scans = db.list_scans(limit=1)
         if not scans:
             return _json({"status": "no_scans"})
-        return _json(scans[0].model_dump())
+        return _json(public_scan_record(scans[0]))
 
     @app.get("/api/scans/latest")
     async def latest_scan() -> JSONResponse:
         scan = db.latest_completed_scan()
         if not scan:
             raise HTTPException(404, "No completed scans found")
-        return _json(scan.model_dump())
+        return _json(public_scan_record(scan))
 
     @app.get("/api/scans/{scan_id}/status")
     async def specific_scan_status(scan_id: int) -> JSONResponse:
         scan = db.get_scan(scan_id)
         if not scan:
             raise HTTPException(404, "Scan not found")
-        return _json({**scan.model_dump(), "stages": db.get_scan_stages(scan_id)})
+        return _json({**public_scan_record(scan), "stages": db.get_scan_stages(scan_id)})
 
     @app.get("/api/scans/{scan_id}/stages")
     async def scan_stages(scan_id: int) -> JSONResponse:
@@ -391,7 +395,7 @@ def create_app(
         summary = db.get_scan_summary(scan_id)
         if not summary:
             raise HTTPException(404, "Scan not found")
-        return _json({**summary.model_dump(), "stages": db.get_scan_stages(scan_id)})
+        return _json({**public_scan_record(summary), "stages": db.get_scan_stages(scan_id)})
 
     @app.get("/api/files")
     async def list_files(
@@ -491,6 +495,48 @@ def create_app(
                 "functions": functions,
                 "count": len(functions),
                 "total": db.count_functions(None),
+            }
+        )
+
+    @app.post("/api/databases")
+    async def list_databases(body: DatabasesQueryRequest | None = Body(default=None)) -> JSONResponse:
+        """Read-only database discovery: database files + connection references.
+
+        Tier-2. Advisory only — no filesystem access, no database opening at this
+        boundary, nothing destructive; it reads only what prior scans persisted.
+        This is a reconnaissance-grade map (where data + credentials live), so it
+        is gated above tier-0 even though it never mutates.
+
+        Two inventories cross the boundary, both fully redacted:
+          • ``databases`` — discovered database FILES with STRUCTURE ONLY for
+            SQLite (table/column names, row COUNTS, page geometry). Row VALUES are
+            never read or surfaced.
+          • ``connections`` — connection strings / DSNs found in code and config,
+            with the username/password ALWAYS scrubbed
+            (``postgres://[redacted]@host:5432/db``).
+
+        Every raw ``file_path`` is replaced by an opaque path identity; protected
+        and ``/personal/`` paths are flagged and rendered redacted.
+        """
+        query = body or DatabasesQueryRequest()
+        db_rows = db.list_databases(limit=query.limit)
+        cx_rows = db.list_db_connections(limit=query.limit)
+        databases = [public_database_record(row) for row in db_rows]
+        if not query.include_schema:
+            for record in databases:
+                record["schema"] = []
+        connections = [public_connection_record(row) for row in cx_rows]
+        return _json(
+            {
+                "scan_id": query.scan_id
+                if query.scan_id is not None
+                else resolve_scan_id(None),
+                "databases": databases,
+                "connections": connections,
+                "database_count": len(databases),
+                "connection_count": len(connections),
+                "database_total": db.count_databases(),
+                "connection_total": db.count_db_connections(),
             }
         )
 
@@ -706,7 +752,7 @@ def create_app(
         return _json(
             {
                 "report_version": "2.1",
-                "scan_summary": summary.model_dump() if summary else None,
+                "scan_summary": public_scan_record(summary) if summary else None,
                 "domain_stats": [item.model_dump() for item in db.get_domain_stats(sid)],
                 "recommendations": [item.model_dump() for item in db.get_recommendations(sid)],
                 "high_risk_files": [],
@@ -716,7 +762,7 @@ def create_app(
 
     @app.get("/api/timeline")
     async def timeline() -> JSONResponse:
-        return _json({"scans": [scan.model_dump() for scan in db.list_scans(limit=20)]})
+        return _json({"scans": [public_scan_record(scan) for scan in db.list_scans(limit=20)]})
 
     @app.get("/health")
     async def health() -> JSONResponse:
@@ -744,7 +790,7 @@ def create_app(
                 "version": "2.2.0",
                 "database": db.db_path.name,
                 "total_scans": total_scans,
-                "latest_scan": latest.model_dump() if latest else None,
+                "latest_scan": public_scan_record(latest) if latest else None,
                 "active_scan_ids": active,
                 "subsystems": {
                     "api": "healthy",

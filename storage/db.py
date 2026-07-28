@@ -310,6 +310,41 @@ CREATE TABLE IF NOT EXISTS lib_credentials (
     UNIQUE(credential_key, file_path)
 );
 
+-- ── Discovered Database Files ──────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS databases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    engine TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    size_bytes INTEGER DEFAULT 0,
+    mtime TEXT,
+    table_count INTEGER,
+    total_rows INTEGER,
+    page_size INTEGER,
+    page_count INTEGER,
+    schema_json TEXT,
+    schema_readable INTEGER DEFAULT 0,
+    schema_error TEXT,
+    first_seen_scan INTEGER,
+    last_seen_scan INTEGER,
+    UNIQUE(file_path)
+);
+
+-- ── Discovered Database Connection References ───────────────────────────────
+-- Connection strings / DSNs found in code and config. Credentials are scrubbed
+-- BEFORE persistence: redacted_uri never contains a username or password.
+CREATE TABLE IF NOT EXISTS db_connections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    engine TEXT NOT NULL,
+    host TEXT,
+    port INTEGER,
+    database_name TEXT,
+    redacted_uri TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    line_number INTEGER,
+    scan_id INTEGER,
+    UNIQUE(redacted_uri, file_path, line_number)
+);
+
 -- ── Sensitive File Findings ────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS sensitive_findings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -451,6 +486,10 @@ CREATE INDEX IF NOT EXISTS idx_lib_endpoints ON lib_endpoints(method, path);
 CREATE INDEX IF NOT EXISTS idx_lib_prompts ON lib_prompts(prompt_type);
 CREATE INDEX IF NOT EXISTS idx_lib_creds ON lib_credentials(credential_key);
 CREATE INDEX IF NOT EXISTS idx_sensitive ON sensitive_findings(secret_type);
+CREATE INDEX IF NOT EXISTS idx_databases_engine ON databases(engine);
+CREATE INDEX IF NOT EXISTS idx_databases_path ON databases(file_path);
+CREATE INDEX IF NOT EXISTS idx_db_conns_engine ON db_connections(engine);
+CREATE INDEX IF NOT EXISTS idx_db_conns_host ON db_connections(host);
 CREATE INDEX IF NOT EXISTS idx_file_hashes ON file_hashes(sha256);
 CREATE INDEX IF NOT EXISTS idx_scan_stages_scan ON scan_stages(scan_id);
 CREATE INDEX IF NOT EXISTS idx_scan_observations_scan ON scan_file_observations(scan_id);
@@ -1902,6 +1941,8 @@ class IntelligenceDB:
             "lib_errors",
             "lib_credentials",
             "sensitive_findings",
+            "databases",
+            "db_connections",
         ]
         with self._connect() as conn:
             for t in tables:
@@ -1979,3 +2020,138 @@ class IntelligenceDB:
                 params,
             ).fetchall()
             return [dict(row) for row in rows]
+
+    def store_database_discovery(self, scan_id: int, findings: dict) -> dict:
+        """Persist discovered database files and scrubbed connection references.
+
+        ``findings`` is the ``{"databases": [...], "connections": [...]}`` shape
+        produced by ``intelligence.database_discovery.discover_databases``. The
+        connection ``redacted_uri`` is already credential-scrubbed by the
+        discovery layer; no raw username/password ever reaches this method.
+        Returns per-kind counts. Individual rows are defended so one malformed
+        finding cannot abort the batch.
+        """
+        import json as _j
+
+        counts = {"databases": 0, "connections": 0}
+        with self._connect() as conn:
+            for db in findings.get("databases", []) or []:
+                try:
+                    conn.execute(
+                        """
+                        INSERT INTO databases
+                        (engine, file_path, size_bytes, mtime, table_count, total_rows,
+                         page_size, page_count, schema_json, schema_readable, schema_error,
+                         first_seen_scan, last_seen_scan)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        ON CONFLICT(file_path) DO UPDATE SET
+                          engine=excluded.engine,
+                          size_bytes=excluded.size_bytes,
+                          mtime=excluded.mtime,
+                          table_count=excluded.table_count,
+                          total_rows=excluded.total_rows,
+                          page_size=excluded.page_size,
+                          page_count=excluded.page_count,
+                          schema_json=excluded.schema_json,
+                          schema_readable=excluded.schema_readable,
+                          schema_error=excluded.schema_error,
+                          last_seen_scan=excluded.last_seen_scan
+                        """,
+                        (
+                            db["engine"],
+                            db["file_path"],
+                            int(db.get("size_bytes", 0) or 0),
+                            db.get("mtime"),
+                            db.get("table_count"),
+                            db.get("total_rows"),
+                            db.get("page_size"),
+                            db.get("page_count"),
+                            _j.dumps(db.get("schema") or []),
+                            1 if db.get("schema_readable") else 0,
+                            db.get("schema_error"),
+                            scan_id,
+                            scan_id,
+                        ),
+                    )
+                    counts["databases"] += 1
+                except Exception:
+                    pass
+            for cx in findings.get("connections", []) or []:
+                try:
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO db_connections
+                        (engine, host, port, database_name, redacted_uri, file_path,
+                         line_number, scan_id)
+                        VALUES (?,?,?,?,?,?,?,?)
+                        """,
+                        (
+                            cx["engine"],
+                            cx.get("host"),
+                            cx.get("port"),
+                            cx.get("database_name"),
+                            cx["redacted_uri"],
+                            cx["file_path"],
+                            cx.get("line_number"),
+                            scan_id,
+                        ),
+                    )
+                    counts["connections"] += 1
+                except Exception:
+                    pass
+            conn.commit()
+        return counts
+
+    def list_databases(self, *, limit: int = 500) -> list[dict]:
+        """Return discovered database files, largest first.
+
+        Rows carry the raw ``file_path``; the service boundary redacts it before
+        the record leaves the process. No filesystem access — reads only the
+        persisted inventory.
+        """
+        bounded = max(1, min(int(limit), 1000))
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, engine, file_path, size_bytes, mtime, table_count,
+                       total_rows, page_size, page_count, schema_json,
+                       schema_readable, schema_error, first_seen_scan, last_seen_scan
+                FROM databases
+                ORDER BY size_bytes DESC, engine ASC, id ASC
+                LIMIT ?
+                """,
+                (bounded,),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def count_databases(self) -> int:
+        """Return the number of catalogued database files."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT COUNT(*) FROM databases").fetchone()
+            return int(row[0]) if row else 0
+
+    def list_db_connections(self, *, limit: int = 500) -> list[dict]:
+        """Return discovered, credential-scrubbed connection references.
+
+        Every ``redacted_uri`` was scrubbed of username/password before storage.
+        Rows carry the raw ``file_path``; the boundary redacts it downstream.
+        """
+        bounded = max(1, min(int(limit), 1000))
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, engine, host, port, database_name, redacted_uri,
+                       file_path, line_number, scan_id
+                FROM db_connections
+                ORDER BY engine ASC, host ASC, id ASC
+                LIMIT ?
+                """,
+                (bounded,),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def count_db_connections(self) -> int:
+        """Return the number of catalogued connection references."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT COUNT(*) FROM db_connections").fetchone()
+            return int(row[0]) if row else 0

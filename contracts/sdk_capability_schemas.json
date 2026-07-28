@@ -57,6 +57,75 @@
       },
       "path": "/api/functions"
     },
+    "echo.drivescan.databases": {
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "scan_id": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "include_schema": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "method": "POST",
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "const": "2.1"
+          },
+          "scan_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "databases": {
+            "type": "array"
+          },
+          "connections": {
+            "type": "array"
+          },
+          "database_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "connection_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "database_total": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "connection_total": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "api_version",
+          "scan_id",
+          "databases",
+          "connections",
+          "database_count",
+          "connection_count",
+          "database_total",
+          "connection_total"
+        ],
+        "type": "object"
+      },
+      "path": "/api/databases"
+    },
     "echo.drivescan.cancel": {
       "input_schema": {
         "additionalProperties": false,
@@ -783,7 +852,29 @@
             ]
           },
           "drives": {
-            "type": "string"
+            "type": "array",
+            "description": "Redacted scan targets. Raw absolute paths must never cross this boundary; each entry is an opaque path_id plus a non-sensitive display label.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path_id": {
+                  "type": "string"
+                },
+                "display_path": {
+                  "type": "string"
+                },
+                "drive": {
+                  "type": "string"
+                },
+                "protected": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "path_id",
+                "display_path"
+              ]
+            }
           },
           "duration_seconds": {
             "minimum": 0,
@@ -1007,7 +1098,29 @@
             ]
           },
           "drives": {
-            "type": "string"
+            "type": "array",
+            "description": "Redacted scan targets. Raw absolute paths must never cross this boundary; each entry is an opaque path_id plus a non-sensitive display label.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path_id": {
+                  "type": "string"
+                },
+                "display_path": {
+                  "type": "string"
+                },
+                "drive": {
+                  "type": "string"
+                },
+                "protected": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "path_id",
+                "display_path"
+              ]
+            }
           },
           "duration_seconds": {
             "minimum": 0,

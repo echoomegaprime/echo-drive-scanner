@@ -48,6 +48,19 @@ class ScanStartRequest(StrictModel):
         return normalized
 
 
+class DatabasesQueryRequest(StrictModel):
+    """Read-only query for the governed database-discovery inventory.
+
+    Tier-2: schema/connection inventory is a reconnaissance-grade map of where
+    the fleet's data and credentials live, so the cap is gated above tier-0 even
+    though it performs no mutation. Every field is optional and bounded.
+    """
+
+    limit: int = Field(default=500, ge=1, le=1000)
+    scan_id: int | None = Field(default=None, ge=1)
+    include_schema: bool = True
+
+
 class ScanCancelRequest(StrictModel):
     """Auditable cancellation request."""
 

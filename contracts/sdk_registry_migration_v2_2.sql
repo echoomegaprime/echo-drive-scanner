@@ -44,6 +44,42 @@ INSERT INTO arcanum_sdk.sdk_capabilities (
   default_timeout_seconds, never_breaker_block, static_headers, health_reason,
   created_at, updated_at
 ) VALUES (
+  'echo.drivescan.databases', 'Drive Scanner v2.1: read-only database discovery — database files (SQLite structure only, no values) and credential-scrubbed connection references. Reconnaissance-grade, path-redacted.', 'http',
+  'http://100.85.253.44:8460/api/databases', 'POST',
+  'json_body', 'hammer',
+  '{"additionalProperties":false,"properties":{"include_schema":{"type":"boolean"},"limit":{"maximum":1000,"minimum":1,"type":"integer"},"scan_id":{"minimum":1,"type":"integer"}},"type":"object"}'::jsonb, '{"additionalProperties":false,"properties":{"api_version":{"const":"2.1"},"connection_count":{"minimum":0,"type":"integer"},"connection_total":{"minimum":0,"type":"integer"},"connections":{"type":"array"},"database_count":{"minimum":0,"type":"integer"},"database_total":{"minimum":0,"type":"integer"},"databases":{"type":"array"},"scan_id":{"type":["integer","null"]}},"required":["api_version","scan_id","databases","connections","database_count","connection_count","database_total","connection_total"],"type":"object"}'::jsonb,
+  'tier:2', 1.0, 2, 2, false, 'amber',
+  true, true, 'active', '[]'::jsonb,
+  45, false, '{}'::jsonb,
+  'pending governed post-deployment invocation and schema validation',
+  now(), now()
+) ON CONFLICT (id) DO UPDATE SET
+  description = EXCLUDED.description,
+  handler_kind = EXCLUDED.handler_kind,
+  target_url = EXCLUDED.target_url,
+  target_method = EXCLUDED.target_method,
+  args_mode = EXCLUDED.args_mode,
+  target_node = EXCLUDED.target_node,
+  input_schema_json = EXCLUDED.input_schema_json,
+  output_schema_json = EXCLUDED.output_schema_json,
+  required_scope = EXCLUDED.required_scope,
+  danger_tier = EXCLUDED.danger_tier,
+  schema_version = EXCLUDED.schema_version,
+  health_status = 'amber',
+  health_reason = EXCLUDED.health_reason,
+  default_timeout_seconds = EXCLUDED.default_timeout_seconds,
+  requires_guard_scan = true,
+  never_archive = true,
+  lifecycle_status = 'active',
+  updated_at = now();
+INSERT INTO arcanum_sdk.sdk_capabilities (
+  id, description, handler_kind, target_url, target_method, args_mode,
+  target_node, input_schema_json, output_schema_json, required_scope,
+  rate_cost, danger_tier, schema_version, is_builtin, health_status,
+  requires_guard_scan, never_archive, lifecycle_status, option_projections,
+  default_timeout_seconds, never_breaker_block, static_headers, health_reason,
+  created_at, updated_at
+) VALUES (
   'echo.drivescan.domains', 'Drive Scanner v2.1: per-scan content-domain distribution.', 'http',
   'http://100.85.253.44:8460/api/domains', 'GET',
   'query', 'hammer',
@@ -371,7 +407,7 @@ INSERT INTO arcanum_sdk.sdk_capabilities (
   'echo.drivescan.scan_status', 'Drive Scanner v2.1: status and stages for one durable scan id.', 'http',
   'http://100.85.253.44:8460/api/scans/{scan_id}/status', 'GET',
   'query', 'hammer',
-  '{"additionalProperties":false,"properties":{"scan_id":{"minimum":1,"type":"integer"}},"required":["scan_id"],"type":"object"}'::jsonb, '{"additionalProperties":false,"properties":{"api_version":{"const":"2.1"},"completed_at":{"type":["string","null"]},"config":{"type":["string","null"]},"drives":{"type":"string"},"duration_seconds":{"minimum":0,"type":["number","null"]},"files_classified":{"minimum":0,"type":"integer"},"files_skipped":{"minimum":0,"type":"integer"},"id":{"minimum":1,"type":"integer"},"profile":{"type":"string"},"stages":{"items":{"additionalProperties":false,"properties":{"completed_at":{"type":["string","null"]},"detail":{"type":["string","null"]},"scan_id":{"minimum":1,"type":"integer"},"stage":{"type":"string"},"started_at":{"type":["string","null"]},"status":{"enum":["running","passed","failed","degraded","skipped","cancelled"]},"warning_count":{"minimum":0,"type":"integer"}},"required":["scan_id","stage","status","warning_count"],"type":"object"},"type":"array"},"started_at":{"type":"string"},"status":{"enum":["running","completed","completed_with_warnings","degraded","failed","cancelled"]},"total_files":{"minimum":0,"type":"integer"},"total_size_bytes":{"minimum":0,"type":"integer"}},"required":["api_version","id","status","stages"],"type":"object"}'::jsonb,
+  '{"additionalProperties":false,"properties":{"scan_id":{"minimum":1,"type":"integer"}},"required":["scan_id"],"type":"object"}'::jsonb, '{"additionalProperties":false,"properties":{"api_version":{"const":"2.1"},"completed_at":{"type":["string","null"]},"config":{"type":["string","null"]},"drives":{"description":"Redacted scan targets. Raw absolute paths must never cross this boundary; each entry is an opaque path_id plus a non-sensitive display label.","items":{"properties":{"display_path":{"type":"string"},"drive":{"type":"string"},"path_id":{"type":"string"},"protected":{"type":"boolean"}},"required":["path_id","display_path"],"type":"object"},"type":"array"},"duration_seconds":{"minimum":0,"type":["number","null"]},"files_classified":{"minimum":0,"type":"integer"},"files_skipped":{"minimum":0,"type":"integer"},"id":{"minimum":1,"type":"integer"},"profile":{"type":"string"},"stages":{"items":{"additionalProperties":false,"properties":{"completed_at":{"type":["string","null"]},"detail":{"type":["string","null"]},"scan_id":{"minimum":1,"type":"integer"},"stage":{"type":"string"},"started_at":{"type":["string","null"]},"status":{"enum":["running","passed","failed","degraded","skipped","cancelled"]},"warning_count":{"minimum":0,"type":"integer"}},"required":["scan_id","stage","status","warning_count"],"type":"object"},"type":"array"},"started_at":{"type":"string"},"status":{"enum":["running","completed","completed_with_warnings","degraded","failed","cancelled"]},"total_files":{"minimum":0,"type":"integer"},"total_size_bytes":{"minimum":0,"type":"integer"}},"required":["api_version","id","status","stages"],"type":"object"}'::jsonb,
   'tier:0', 1.0, 0, 2, false, 'amber',
   true, true, 'active', '[]'::jsonb,
   15, false, '{}'::jsonb,
@@ -443,7 +479,7 @@ INSERT INTO arcanum_sdk.sdk_capabilities (
   'echo.drivescan.status', 'Drive Scanner v2.1: latest scan status for discovery only.', 'http',
   'http://100.85.253.44:8460/api/scan/status', 'GET',
   'query', 'hammer',
-  '{"additionalProperties":false,"type":"object"}'::jsonb, '{"additionalProperties":false,"properties":{"api_version":{"const":"2.1"},"completed_at":{"type":["string","null"]},"config":{"type":["string","null"]},"drives":{"type":"string"},"duration_seconds":{"minimum":0,"type":["number","null"]},"files_classified":{"minimum":0,"type":"integer"},"files_skipped":{"minimum":0,"type":"integer"},"id":{"type":["integer","null"]},"profile":{"type":"string"},"started_at":{"type":"string"},"status":{"enum":["no_scans","running","completed","completed_with_warnings","degraded","failed","cancelled"]},"total_files":{"minimum":0,"type":"integer"},"total_size_bytes":{"minimum":0,"type":"integer"}},"required":["api_version","status"],"type":"object"}'::jsonb,
+  '{"additionalProperties":false,"type":"object"}'::jsonb, '{"additionalProperties":false,"properties":{"api_version":{"const":"2.1"},"completed_at":{"type":["string","null"]},"config":{"type":["string","null"]},"drives":{"description":"Redacted scan targets. Raw absolute paths must never cross this boundary; each entry is an opaque path_id plus a non-sensitive display label.","items":{"properties":{"display_path":{"type":"string"},"drive":{"type":"string"},"path_id":{"type":"string"},"protected":{"type":"boolean"}},"required":["path_id","display_path"],"type":"object"},"type":"array"},"duration_seconds":{"minimum":0,"type":["number","null"]},"files_classified":{"minimum":0,"type":"integer"},"files_skipped":{"minimum":0,"type":"integer"},"id":{"type":["integer","null"]},"profile":{"type":"string"},"started_at":{"type":"string"},"status":{"enum":["no_scans","running","completed","completed_with_warnings","degraded","failed","cancelled"]},"total_files":{"minimum":0,"type":"integer"},"total_size_bytes":{"minimum":0,"type":"integer"}},"required":["api_version","status"],"type":"object"}'::jsonb,
   'tier:0', 1.0, 0, 2, false, 'amber',
   true, true, 'active', '[]'::jsonb,
   15, false, '{}'::jsonb,
@@ -508,7 +544,7 @@ INSERT INTO arcanum_sdk.sdk_capabilities (
 -- Fail closed if the expected capability family is incomplete.
 DO $$
 BEGIN
-  IF (SELECT count(*) FROM arcanum_sdk.sdk_capabilities WHERE id IN ('echo.drivescan.cancel', 'echo.drivescan.domains', 'echo.drivescan.duplicates', 'echo.drivescan.files', 'echo.drivescan.functions', 'echo.drivescan.health', 'echo.drivescan.proposals', 'echo.drivescan.recommendations', 'echo.drivescan.results', 'echo.drivescan.scan', 'echo.drivescan.scan_status', 'echo.drivescan.stages', 'echo.drivescan.status', 'echo.drivescan.storage')) <> 14 THEN
+  IF (SELECT count(*) FROM arcanum_sdk.sdk_capabilities WHERE id IN ('echo.drivescan.cancel', 'echo.drivescan.databases', 'echo.drivescan.domains', 'echo.drivescan.duplicates', 'echo.drivescan.files', 'echo.drivescan.functions', 'echo.drivescan.health', 'echo.drivescan.proposals', 'echo.drivescan.recommendations', 'echo.drivescan.results', 'echo.drivescan.scan', 'echo.drivescan.scan_status', 'echo.drivescan.stages', 'echo.drivescan.status', 'echo.drivescan.storage')) <> 15 THEN
     RAISE EXCEPTION 'Drive Scanner capability reconciliation incomplete';
   END IF;
 END $$;

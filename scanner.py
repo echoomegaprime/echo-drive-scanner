@@ -46,6 +46,7 @@ from config import (
 from intelligence.checkpoint import check_disk_space
 from intelligence.classifier import ClassificationPipeline
 from intelligence.content_sampler import ContentSampler
+from intelligence.database_discovery import discover_databases
 from intelligence.deduplicator import Deduplicator
 from intelligence.engine_client import EngineClient
 from intelligence.function_library import extract_all as extract_libraries
@@ -344,6 +345,7 @@ class IntelligenceScanOrchestrator:
         self._update_progress(phase="discovering")
         stage_warnings: dict[str, int] = {
             "library_extraction": 0,
+            "database_discovery": 0,
             "classification": 0,
             "project_advisor": 0,
             "worker_sync": 0,
@@ -445,6 +447,18 @@ class IntelligenceScanOrchestrator:
                             except Exception as le:
                                 stage_warnings["library_extraction"] += 1
                                 logger.warning("Library extract failed {}: {}", record.path, le)
+                        # Database discovery — DB files (any ext) + connection
+                        # refs in code/config. Read-only; never opens a DB under a
+                        # protected/personal path. Must never break a scan.
+                        try:
+                            db_findings = discover_databases(
+                                Path(record.path), sample.content_sample or ""
+                            )
+                            if db_findings["databases"] or db_findings["connections"]:
+                                self.db.store_database_discovery(scan_id, db_findings)
+                        except Exception as de:
+                            stage_warnings["database_discovery"] += 1
+                            logger.warning("DB discovery failed {}: {}", record.path, de)
                     sampled.append(record)
 
                 ids = self.db.upsert_files_batch(sampled)

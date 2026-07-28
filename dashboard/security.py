@@ -91,6 +91,33 @@ def redact_path(path: str) -> dict[str, Any]:
     }
 
 
+def public_scan_record(record: Any) -> dict[str, Any]:
+    """Redact a scan row/summary so no raw filesystem path crosses the boundary.
+
+    The scan's ``drives`` field (the operator's real scan roots, stored as a list
+    or a JSON-encoded string in SQLite) is replaced by a list of opaque, redacted
+    path DTOs — preserved as data, never amputated — and any absolute-path prose
+    left in other string fields is scrubbed. This is the read-side redaction the
+    scan-serialising GET routes apply before emitting a scan.
+    """
+    data = record.model_dump() if hasattr(record, "model_dump") else dict(record)
+    # Only records that actually carry scan roots expose a ``drives`` field; never
+    # synthesize one (summary payloads have no drives and forbid the key).
+    if "drives" in data:
+        drives = data.get("drives")
+        if isinstance(drives, str):
+            try:
+                import json as _json
+
+                drives = _json.loads(drives)
+            except (ValueError, TypeError):
+                drives = [drives] if drives else []
+        if not isinstance(drives, list):
+            drives = [drives] if drives else []
+        data["drives"] = [redact_path(str(drive)) for drive in drives]
+    return _redact_known_paths(data, {})
+
+
 def public_file_record(record: Any) -> dict[str, Any]:
     """Convert a FileRecord/dict into a renderer-safe DTO."""
     data = record.model_dump() if hasattr(record, "model_dump") else dict(record)
@@ -144,6 +171,91 @@ def public_function_record(record: Any) -> dict[str, Any]:
         "patterns": patterns,
         "arg_count": data.get("arg_count", 0),
         "copies": data.get("copy_count", 1),
+        "path_id": path_info["path_id"],
+        "display_path": path_info["display_path"],
+        "drive": path_info["drive"],
+        "protected": path_info["protected"],
+    }
+
+
+def public_database_record(record: Any) -> dict[str, Any]:
+    """Convert a discovered database-file row into a renderer-safe DTO.
+
+    The raw ``file_path`` never leaves the service: it is replaced by an opaque
+    path identity, a non-sensitive display label, drive, and a protected flag —
+    the same redaction contract enforced on file and function findings. Only
+    STRUCTURE crosses the boundary (engine, size, mtime, table/column names,
+    row COUNTS, page geometry). Row VALUES are never present in the source row
+    and never surfaced here. Advisory/read-only.
+    """
+    data = record.model_dump() if hasattr(record, "model_dump") else dict(record)
+    path_info = redact_path(str(data.get("file_path") or ""))
+    schema = data.get("schema_json")
+    if isinstance(schema, str):
+        try:
+            import json as _json
+
+            schema = _json.loads(schema)
+        except (ValueError, TypeError):
+            schema = []
+    if not isinstance(schema, list):
+        schema = []
+    # Bound the surfaced schema so an enormous database can't balloon a response;
+    # each table exposes only its name, column names+types, and row COUNT.
+    safe_schema = [
+        {
+            "name": str(table.get("name", ""))[:200],
+            "columns": [
+                {
+                    "name": str(col.get("name", ""))[:200],
+                    "type": str(col.get("type", ""))[:100],
+                }
+                for col in (table.get("columns") or [])[:200]
+                if isinstance(col, dict)
+            ],
+            "row_count": table.get("row_count"),
+        }
+        for table in schema[:500]
+        if isinstance(table, dict)
+    ]
+    return {
+        "type": "database",
+        "engine": data.get("engine"),
+        "size_bytes": data.get("size_bytes", 0),
+        "mtime": data.get("mtime"),
+        "table_count": data.get("table_count"),
+        "total_rows": data.get("total_rows"),
+        "page_size": data.get("page_size"),
+        "page_count": data.get("page_count"),
+        "schema_readable": bool(data.get("schema_readable")),
+        "schema_error": data.get("schema_error"),
+        "schema": safe_schema,
+        "path_id": path_info["path_id"],
+        "display_path": path_info["display_path"],
+        "drive": path_info["drive"],
+        "protected": path_info["protected"],
+    }
+
+
+def public_connection_record(record: Any) -> dict[str, Any]:
+    """Convert a discovered connection reference into a renderer-safe DTO.
+
+    The ``redacted_uri`` was credential-scrubbed at discovery time (no username
+    or password), and here the raw ``file_path`` where it was found is replaced
+    by the opaque path identity. As a final defense the URI is re-scrubbed of any
+    absolute path prose. Only engine + host + port + database + location survive.
+    """
+    data = record.model_dump() if hasattr(record, "model_dump") else dict(record)
+    path_info = redact_path(str(data.get("file_path") or ""))
+    redacted_uri = _redact_absolute_paths(str(data.get("redacted_uri") or ""))[:200]
+    return {
+        "type": "connection",
+        "engine": data.get("engine"),
+        "host": str(data.get("host") or "")[:200],
+        "port": data.get("port"),
+        "database_name": str(data.get("database_name") or "")[:200],
+        "redacted_uri": redacted_uri,
+        "line_number": data.get("line_number"),
         "path_id": path_info["path_id"],
         "display_path": path_info["display_path"],
         "drive": path_info["drive"],

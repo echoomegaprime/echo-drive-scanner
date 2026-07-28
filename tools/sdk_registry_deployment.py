@@ -68,6 +68,16 @@ CAPABILITY_METADATA: dict[str, dict[str, Any]] = {
         "tier": 0,
         "timeout": 25,
     },
+    "echo.drivescan.databases": {
+        "description": (
+            "Drive Scanner v2.1: read-only database discovery — database files "
+            "(SQLite structure only, no values) and credential-scrubbed connection "
+            "references. Reconnaissance-grade, path-redacted."
+        ),
+        "scope": "tier:2",
+        "tier": 2,
+        "timeout": 45,
+    },
     "echo.drivescan.duplicates": {
         "description": "Drive Scanner v2.1: per-scan duplicate clusters and reclaim estimate.",
         "scope": "tier:0",

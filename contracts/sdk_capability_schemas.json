@@ -1,5 +1,62 @@
 {
   "capabilities": {
+    "echo.drivescan.functions": {
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "min_quality": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "scan_id": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "method": "GET",
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "const": "2.1"
+          },
+          "count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "functions": {
+            "type": "array"
+          },
+          "scan_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "total": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "api_version",
+          "scan_id",
+          "functions",
+          "count",
+          "total"
+        ],
+        "type": "object"
+      },
+      "path": "/api/functions"
+    },
     "echo.drivescan.cancel": {
       "input_schema": {
         "additionalProperties": false,

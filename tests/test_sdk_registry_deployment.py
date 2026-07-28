@@ -23,7 +23,7 @@ def test_manifest_covers_complete_governed_lifecycle() -> None:
     data = load_manifest(MANIFEST)
     validate_manifest(data)
 
-    assert len(data["capabilities"]) == 13
+    assert len(data["capabilities"]) == 14
     assert set(data["capabilities"]) == set(CAPABILITY_METADATA)
     assert {
         "echo.drivescan.health",
@@ -32,7 +32,13 @@ def test_manifest_covers_complete_governed_lifecycle() -> None:
         "echo.drivescan.stages",
         "echo.drivescan.cancel",
         "echo.drivescan.storage",
+        "echo.drivescan.functions",
     }.issubset(data["capabilities"])
+    # The code-intelligence library capability is a read-only (GET, tier 0) surface.
+    functions = data["capabilities"]["echo.drivescan.functions"]
+    assert functions["method"] == "GET"
+    assert functions["path"] == "/api/functions"
+    assert CAPABILITY_METADATA["echo.drivescan.functions"]["tier"] == 0
 
 
 def test_all_boundary_schemas_reject_unknown_fields() -> None:
@@ -73,7 +79,7 @@ def test_rendered_migration_is_deterministic_and_idempotent() -> None:
     assert first == second
     assert first.startswith("BEGIN;")
     assert first.rstrip().endswith("COMMIT;")
-    assert first.count("ON CONFLICT (id) DO UPDATE SET") == 13
+    assert first.count("ON CONFLICT (id) DO UPDATE SET") == 14
     assert "schema_version = EXCLUDED.schema_version" in first
     assert "health_status = 'amber'" in first
     assert "pending governed post-deployment invocation" in first

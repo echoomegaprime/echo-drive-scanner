@@ -1923,3 +1923,59 @@ class IntelligenceDB:
             except Exception:
                 stats["top_duplicates"] = []
         return stats
+
+    def count_functions(self, scan_id: int | None = None) -> int:
+        """Return the number of catalogued functions, optionally scoped to one scan.
+
+        The function library is a cross-scan deduplicated corpus: a scan_id filter
+        matches functions first observed or last observed during that scan.
+        """
+        with self._connect() as conn:
+            if scan_id is None:
+                row = conn.execute("SELECT COUNT(*) FROM lib_functions").fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM lib_functions "
+                    "WHERE first_seen_scan = ? OR last_seen_scan = ?",
+                    (scan_id, scan_id),
+                ).fetchone()
+            return int(row[0]) if row else 0
+
+    def list_functions(
+        self,
+        scan_id: int | None = None,
+        *,
+        limit: int = 500,
+        min_quality: int | None = None,
+    ) -> list[dict]:
+        """Return catalogued functions from the reuse library, richest first.
+
+        Rows carry the raw ``file_path``; the service boundary is responsible for
+        redacting it before the record leaves the process. This method performs no
+        filesystem access and no extraction — it reads only the persisted library.
+        """
+        clauses: list[str] = []
+        params: list[Any] = []
+        if scan_id is not None:
+            clauses.append("(first_seen_scan = ? OR last_seen_scan = ?)")
+            params.extend((scan_id, scan_id))
+        if min_quality is not None:
+            clauses.append("quality_score >= ?")
+            params.append(int(min_quality))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        bounded_limit = max(1, min(int(limit), 1000))
+        params.append(bounded_limit)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT id, name, language, signature, docstring, body_hash,
+                       file_path, line_number, is_async, quality_score, patterns,
+                       arg_count, copy_count, first_seen_scan, last_seen_scan
+                FROM lib_functions
+                {where}
+                ORDER BY quality_score DESC, copy_count DESC, name ASC
+                LIMIT ?
+                """,
+                params,
+            ).fetchall()
+            return [dict(row) for row in rows]

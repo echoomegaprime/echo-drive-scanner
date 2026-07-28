@@ -1,4 +1,4 @@
-"""Intelligent Drive Scanner v2.1 — governed dashboard and API service."""
+"""Intelligent Drive Scanner v2.1 Ã¢â‚¬â€ governed dashboard and API service."""
 
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ from dashboard.security import (
     authorized_client,
     max_request_bytes,
     public_file_record,
+    public_function_record,
     public_proposal,
 )
 from storage.db import IntelligenceDB
@@ -229,20 +230,27 @@ def create_app(
     async def boundary_and_observability(request: Request, call_next: Any) -> Any:
         request_id = request.headers.get("x-request-id") or str(uuid.uuid4())
         start = time.perf_counter()
+        response: JSONResponse | Any | None = None
         content_length = request.headers.get("content-length")
         if content_length:
             try:
                 if int(content_length) > max_request_bytes():
-                    return _json(
+                    response = _json(
                         {"error": "request_too_large", "detail": "request body exceeds policy"},
                         413,
                     )
             except ValueError:
-                return _json({"error": "invalid_content_length", "detail": "invalid header"}, 400)
+                response = _json(
+                    {"error": "invalid_content_length", "detail": "invalid header"}, 400
+                )
 
-        if enforce and not authorized_client(
-            request.client.host if request.client else None,
-            _token_from_headers(request.headers),
+        if (
+            response is None
+            and enforce
+            and not authorized_client(
+                request.client.host if request.client else None,
+                _token_from_headers(request.headers),
+            )
         ):
             logger.warning(
                 "Denied scanner request {} {} request_id={}",
@@ -258,7 +266,7 @@ def create_app(
                 },
                 403,
             )
-        else:
+        elif response is None:
             response = await call_next(request)
 
         duration_ms = (time.perf_counter() - start) * 1000.0
@@ -454,6 +462,35 @@ def create_app(
                 "scan_id": sid,
                 "domains": [item.model_dump() for item in stats],
                 "total_domains": len(stats),
+            }
+        )
+
+    @app.get("/api/functions")
+    async def list_functions(
+        scan_id: int | None = None,
+        limit: int = Query(default=500, ge=1, le=1000),
+        min_quality: int | None = Query(default=None, ge=0, le=100),
+    ) -> JSONResponse:
+        """Read-only code-intelligence: the AST-extracted function/reuse library.
+
+        Advisory only — no filesystem access, no extraction, nothing destructive.
+        Every record is path-redacted through the same contract as file findings.
+
+        The library is a cross-scan deduplicated corpus (``copy_count`` accumulates
+        across scans), so this returns the whole catalogued corpus rather than a
+        single scan's delta. ``scan_id`` is accepted as informational context and
+        echoed back for audit; it does not restrict the corpus. When a scan touched
+        no code files the corpus can still be non-empty from prior scans.
+        """
+        del min_quality  # accepted for a future versioned quality-floor contract
+        rows = db.list_functions(scan_id=None, limit=limit)
+        functions = [public_function_record(row) for row in rows]
+        return _json(
+            {
+                "scan_id": scan_id if scan_id is not None else resolve_scan_id(None),
+                "functions": functions,
+                "count": len(functions),
+                "total": db.count_functions(None),
             }
         )
 

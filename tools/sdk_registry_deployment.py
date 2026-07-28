@@ -62,6 +62,12 @@ CAPABILITY_METADATA: dict[str, dict[str, Any]] = {
         "tier": 0,
         "timeout": 20,
     },
+    "echo.drivescan.functions": {
+        "description": "Drive Scanner v2.1: read-only AST function/reuse library, path-redacted.",
+        "scope": "tier:0",
+        "tier": 0,
+        "timeout": 25,
+    },
     "echo.drivescan.duplicates": {
         "description": "Drive Scanner v2.1: per-scan duplicate clusters and reclaim estimate.",
         "scope": "tier:0",

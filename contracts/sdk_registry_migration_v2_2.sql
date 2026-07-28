@@ -152,6 +152,42 @@ INSERT INTO arcanum_sdk.sdk_capabilities (
   default_timeout_seconds, never_breaker_block, static_headers, health_reason,
   created_at, updated_at
 ) VALUES (
+  'echo.drivescan.functions', 'Drive Scanner v2.1: read-only AST function/reuse library, path-redacted.', 'http',
+  'http://100.85.253.44:8460/api/functions', 'GET',
+  'query', 'hammer',
+  '{"additionalProperties":false,"properties":{"limit":{"maximum":1000,"minimum":1,"type":"integer"},"min_quality":{"maximum":100,"minimum":0,"type":"integer"},"scan_id":{"minimum":1,"type":"integer"}},"type":"object"}'::jsonb, '{"additionalProperties":false,"properties":{"api_version":{"const":"2.1"},"count":{"minimum":0,"type":"integer"},"functions":{"type":"array"},"scan_id":{"type":["integer","null"]},"total":{"minimum":0,"type":"integer"}},"required":["api_version","scan_id","functions","count","total"],"type":"object"}'::jsonb,
+  'tier:0', 1.0, 0, 2, false, 'amber',
+  true, true, 'active', '[]'::jsonb,
+  25, false, '{}'::jsonb,
+  'pending governed post-deployment invocation and schema validation',
+  now(), now()
+) ON CONFLICT (id) DO UPDATE SET
+  description = EXCLUDED.description,
+  handler_kind = EXCLUDED.handler_kind,
+  target_url = EXCLUDED.target_url,
+  target_method = EXCLUDED.target_method,
+  args_mode = EXCLUDED.args_mode,
+  target_node = EXCLUDED.target_node,
+  input_schema_json = EXCLUDED.input_schema_json,
+  output_schema_json = EXCLUDED.output_schema_json,
+  required_scope = EXCLUDED.required_scope,
+  danger_tier = EXCLUDED.danger_tier,
+  schema_version = EXCLUDED.schema_version,
+  health_status = 'amber',
+  health_reason = EXCLUDED.health_reason,
+  default_timeout_seconds = EXCLUDED.default_timeout_seconds,
+  requires_guard_scan = true,
+  never_archive = true,
+  lifecycle_status = 'active',
+  updated_at = now();
+INSERT INTO arcanum_sdk.sdk_capabilities (
+  id, description, handler_kind, target_url, target_method, args_mode,
+  target_node, input_schema_json, output_schema_json, required_scope,
+  rate_cost, danger_tier, schema_version, is_builtin, health_status,
+  requires_guard_scan, never_archive, lifecycle_status, option_projections,
+  default_timeout_seconds, never_breaker_block, static_headers, health_reason,
+  created_at, updated_at
+) VALUES (
   'echo.drivescan.health', 'Drive Scanner v2.1: authenticated service and subsystem health.', 'http',
   'http://100.85.253.44:8460/health', 'GET',
   'query', 'hammer',
@@ -472,7 +508,7 @@ INSERT INTO arcanum_sdk.sdk_capabilities (
 -- Fail closed if the expected capability family is incomplete.
 DO $$
 BEGIN
-  IF (SELECT count(*) FROM arcanum_sdk.sdk_capabilities WHERE id IN ('echo.drivescan.cancel', 'echo.drivescan.domains', 'echo.drivescan.duplicates', 'echo.drivescan.files', 'echo.drivescan.health', 'echo.drivescan.proposals', 'echo.drivescan.recommendations', 'echo.drivescan.results', 'echo.drivescan.scan', 'echo.drivescan.scan_status', 'echo.drivescan.stages', 'echo.drivescan.status', 'echo.drivescan.storage')) <> 13 THEN
+  IF (SELECT count(*) FROM arcanum_sdk.sdk_capabilities WHERE id IN ('echo.drivescan.cancel', 'echo.drivescan.domains', 'echo.drivescan.duplicates', 'echo.drivescan.files', 'echo.drivescan.functions', 'echo.drivescan.health', 'echo.drivescan.proposals', 'echo.drivescan.recommendations', 'echo.drivescan.results', 'echo.drivescan.scan', 'echo.drivescan.scan_status', 'echo.drivescan.stages', 'echo.drivescan.status', 'echo.drivescan.storage')) <> 14 THEN
     RAISE EXCEPTION 'Drive Scanner capability reconciliation incomplete';
   END IF;
 END $$;

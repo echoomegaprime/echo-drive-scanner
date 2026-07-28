@@ -113,6 +113,44 @@ def public_file_record(record: Any) -> dict[str, Any]:
     }
 
 
+def public_function_record(record: Any) -> dict[str, Any]:
+    """Convert a library function row into a renderer-safe, path-redacted DTO.
+
+    The raw ``file_path`` never leaves the service: it is replaced by an opaque
+    path identity, a non-sensitive display label, drive, and a protected flag —
+    the same redaction contract enforced on file findings. Advisory/read-only.
+    """
+    data = record.model_dump() if hasattr(record, "model_dump") else dict(record)
+    path_info = redact_path(str(data.get("file_path") or ""))
+    patterns = data.get("patterns")
+    if isinstance(patterns, str):
+        try:
+            import json as _json
+
+            patterns = _json.loads(patterns)
+        except (ValueError, TypeError):
+            patterns = []
+    if not isinstance(patterns, list):
+        patterns = []
+    return {
+        "name": data.get("name"),
+        "type": "function",
+        "language": data.get("language"),
+        "signature": str(data.get("signature") or "")[:500],
+        "docstring": str(data.get("docstring") or "")[:500],
+        "line_number": data.get("line_number"),
+        "is_async": bool(data.get("is_async")),
+        "quality_score": data.get("quality_score", 0),
+        "patterns": patterns,
+        "arg_count": data.get("arg_count", 0),
+        "copies": data.get("copy_count", 1),
+        "path_id": path_info["path_id"],
+        "display_path": path_info["display_path"],
+        "drive": path_info["drive"],
+        "protected": path_info["protected"],
+    }
+
+
 def public_source_paths(paths: Iterable[str]) -> list[dict[str, Any]]:
     """Redact a collection of evidence paths."""
     return [redact_path(str(path)) for path in paths]

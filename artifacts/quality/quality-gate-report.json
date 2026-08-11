@@ -2,7 +2,7 @@
   "gates": [
     {
       "command": [
-        "C:\\Users\\bobmc\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
+        "E:\\tmp\\claude\\C--ECHO-OMEGA-PRIME\\15b11ce6-7682-40d8-8597-eb0569a574db\\scratchpad\\consolidation_work\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
         "-m",
         "compileall",
         "-q",
@@ -12,34 +12,34 @@
         "intelligence",
         "storage"
       ],
-      "completed_at": "2026-07-16T08:25:03.291110+00:00",
-      "duration_seconds": 0.093,
+      "completed_at": "2026-08-11T07:33:03.206330+00:00",
+      "duration_seconds": 0.089,
       "log": "artifacts\\quality\\compile.log",
-      "log_sha256": "fac6e4ca7287a0c0f8476133c1f67adf208037a7ac2cd303bc65fb3661b44669",
+      "log_sha256": "adc34906cba4410f7e45258065ae533224d8918b563764973de4beec9095c0fd",
       "name": "compile",
       "passed": true,
       "return_code": 0,
-      "started_at": "2026-07-16T08:25:03.197939+00:00"
+      "started_at": "2026-08-11T07:33:03.116961+00:00"
     },
     {
       "command": [
-        "C:\\Users\\bobmc\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
+        "E:\\tmp\\claude\\C--ECHO-OMEGA-PRIME\\15b11ce6-7682-40d8-8597-eb0569a574db\\scratchpad\\consolidation_work\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
         "-m",
         "pip",
         "check"
       ],
-      "completed_at": "2026-07-16T08:25:04.019971+00:00",
-      "duration_seconds": 0.727,
+      "completed_at": "2026-08-11T07:33:03.804803+00:00",
+      "duration_seconds": 0.597,
       "log": "artifacts\\quality\\dependency_integrity.log",
-      "log_sha256": "856c61fb5b09b04b0319a05af05b72587b97f45b560022c2f9bae4bcc11c099a",
+      "log_sha256": "2574ed36306e615d9cea1fa076ab10b3dc2b1ad59f7d83a88548be9f4d5829d7",
       "name": "dependency_integrity",
       "passed": true,
       "return_code": 0,
-      "started_at": "2026-07-16T08:25:03.292982+00:00"
+      "started_at": "2026-08-11T07:33:03.207401+00:00"
     },
     {
       "command": [
-        "C:\\Users\\bobmc\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
+        "E:\\tmp\\claude\\C--ECHO-OMEGA-PRIME\\15b11ce6-7682-40d8-8597-eb0569a574db\\scratchpad\\consolidation_work\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
         "-m",
         "ruff",
         "check",
@@ -47,52 +47,52 @@
         "--exclude",
         ".venv"
       ],
-      "completed_at": "2026-07-16T08:25:04.136014+00:00",
-      "duration_seconds": 0.114,
+      "completed_at": "2026-08-11T07:33:03.939568+00:00",
+      "duration_seconds": 0.134,
       "log": "artifacts\\quality\\lint.log",
-      "log_sha256": "2b4ee0a37d3f3677704a969b0a62bdf804338b3b83b0cf63794b7def9b5fd990",
+      "log_sha256": "43b23cb5261ab08ee2dbd77ff07f7ec107fb4fecd234666167a49bbc2c1fcd3d",
       "name": "lint",
       "passed": true,
       "return_code": 0,
-      "started_at": "2026-07-16T08:25:04.022015+00:00"
+      "started_at": "2026-08-11T07:33:03.805958+00:00"
     },
     {
       "command": [
-        "C:\\Users\\bobmc\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
+        "E:\\tmp\\claude\\C--ECHO-OMEGA-PRIME\\15b11ce6-7682-40d8-8597-eb0569a574db\\scratchpad\\consolidation_work\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
         "-m",
         "mypy",
         ".",
         "--exclude",
         ".venv|artifacts|tests"
       ],
-      "completed_at": "2026-07-16T08:25:04.875065+00:00",
-      "duration_seconds": 0.737,
+      "completed_at": "2026-08-11T07:33:04.564832+00:00",
+      "duration_seconds": 0.624,
       "log": "artifacts\\quality\\full_types.log",
-      "log_sha256": "732fb335cc653d50aac00bfc687869b4657e3d70f95605cc60b9ca7a0ebf303a",
+      "log_sha256": "56725802386d21bb0072e4cb9e81b2466d050faaae365c212d3b071f81eac130",
       "name": "full_types",
       "passed": true,
       "return_code": 0,
-      "started_at": "2026-07-16T08:25:04.137594+00:00"
+      "started_at": "2026-08-11T07:33:03.940567+00:00"
     },
     {
       "command": [
-        "C:\\Users\\bobmc\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
+        "E:\\tmp\\claude\\C--ECHO-OMEGA-PRIME\\15b11ce6-7682-40d8-8597-eb0569a574db\\scratchpad\\consolidation_work\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
         "-m",
         "pytest",
         "-q"
       ],
-      "completed_at": "2026-07-16T08:25:08.856818+00:00",
-      "duration_seconds": 3.981,
+      "completed_at": "2026-08-11T07:33:08.448330+00:00",
+      "duration_seconds": 3.882,
       "log": "artifacts\\quality\\tests.log",
-      "log_sha256": "cdd55a31f66b3fd155e32b493ea63461a543d36d7472a43f7973790a2cd6087f",
+      "log_sha256": "b8f8165478ce2a55090a79cd2885159f2b5f7b34b7d7f99e2d6c845be11d9fc5",
       "name": "tests",
       "passed": true,
       "return_code": 0,
-      "started_at": "2026-07-16T08:25:04.876185+00:00"
+      "started_at": "2026-08-11T07:33:04.565889+00:00"
     },
     {
       "command": [
-        "C:\\Users\\bobmc\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
+        "E:\\tmp\\claude\\C--ECHO-OMEGA-PRIME\\15b11ce6-7682-40d8-8597-eb0569a574db\\scratchpad\\consolidation_work\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
         "-m",
         "pytest",
         "tests/test_hardening.py",
@@ -104,18 +104,18 @@
         "--cov-report=json:artifacts/critical-coverage.json",
         "-q"
       ],
-      "completed_at": "2026-07-16T08:25:13.417099+00:00",
-      "duration_seconds": 4.559,
+      "completed_at": "2026-08-11T07:33:13.348441+00:00",
+      "duration_seconds": 4.899,
       "log": "artifacts\\quality\\critical_coverage.log",
-      "log_sha256": "f69bbf68d1c337c172cc801dc190988340388df757ec95166fd9b5c2c15c6292",
+      "log_sha256": "643cd37ee29d37de53a94117acdc5fd933911c4b5e2a74871cb4eee15f50fcc4",
       "name": "critical_coverage",
       "passed": true,
       "return_code": 0,
-      "started_at": "2026-07-16T08:25:08.858538+00:00"
+      "started_at": "2026-08-11T07:33:08.449302+00:00"
     },
     {
       "command": [
-        "C:\\Users\\bobmc\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
+        "E:\\tmp\\claude\\C--ECHO-OMEGA-PRIME\\15b11ce6-7682-40d8-8597-eb0569a574db\\scratchpad\\consolidation_work\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
         "-m",
         "pytest",
         "-q",
@@ -138,47 +138,47 @@
         "--cov-report=json:artifacts/production-core-coverage.json",
         "--cov-fail-under=55"
       ],
-      "completed_at": "2026-07-16T08:25:20.937409+00:00",
-      "duration_seconds": 7.519,
+      "completed_at": "2026-08-11T07:33:20.288376+00:00",
+      "duration_seconds": 6.939,
       "log": "artifacts\\quality\\production_core_coverage.log",
-      "log_sha256": "ab0acbf3861ce1164bc2170a95ec722e856e9ea662765ddc27ff9576c1f45347",
+      "log_sha256": "bf97e47907edf711da8b8aede9bd43e458e4fd55a1fe49c603d920c5a87b1111",
       "name": "production_core_coverage",
       "passed": true,
       "return_code": 0,
-      "started_at": "2026-07-16T08:25:13.418300+00:00"
+      "started_at": "2026-08-11T07:33:13.349647+00:00"
     },
     {
       "command": [
-        "C:\\Users\\bobmc\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
+        "E:\\tmp\\claude\\C--ECHO-OMEGA-PRIME\\15b11ce6-7682-40d8-8597-eb0569a574db\\scratchpad\\consolidation_work\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
         "tools/sdk_registry_deployment.py",
         "--check"
       ],
-      "completed_at": "2026-07-16T08:25:21.017597+00:00",
-      "duration_seconds": 0.078,
+      "completed_at": "2026-08-11T07:33:20.382244+00:00",
+      "duration_seconds": 0.093,
       "log": "artifacts\\quality\\sdk_registry_contract.log",
-      "log_sha256": "0621aae730556ed05adf061dc022ad5b2708d6de463034ffcabf623389cd4933",
+      "log_sha256": "5646bcb272e338daeb96243ec8c44817eb7166672ba5c6290490221849dd0733",
       "name": "sdk_registry_contract",
       "passed": true,
       "return_code": 0,
-      "started_at": "2026-07-16T08:25:20.939585+00:00"
+      "started_at": "2026-08-11T07:33:20.289580+00:00"
     },
     {
       "command": [
-        "C:\\Users\\bobmc\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
+        "E:\\tmp\\claude\\C--ECHO-OMEGA-PRIME\\15b11ce6-7682-40d8-8597-eb0569a574db\\scratchpad\\consolidation_work\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
         "smoke_live.py"
       ],
-      "completed_at": "2026-07-16T08:25:23.668896+00:00",
-      "duration_seconds": 2.65,
+      "completed_at": "2026-08-11T07:33:23.060887+00:00",
+      "duration_seconds": 2.678,
       "log": "artifacts\\quality\\live_smoke.log",
-      "log_sha256": "6a15f4e09666ce4d91e3953615bfbd797d09be7bd699c7cdb375464cc04ab0fb",
+      "log_sha256": "a362faa5af6f8a4e6186462aa3996a55a4197e7d25f15d9a51ad32fc60c0ce2b",
       "name": "live_smoke",
       "passed": true,
       "return_code": 0,
-      "started_at": "2026-07-16T08:25:21.018728+00:00"
+      "started_at": "2026-08-11T07:33:20.383156+00:00"
     },
     {
       "command": [
-        "C:\\Users\\bobmc\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
+        "E:\\tmp\\claude\\C--ECHO-OMEGA-PRIME\\15b11ce6-7682-40d8-8597-eb0569a574db\\scratchpad\\consolidation_work\\echo-drive-scanner\\.venv\\Scripts\\python.exe",
         "-m",
         "pip_audit",
         "-r",
@@ -186,18 +186,18 @@
         "--progress-spinner",
         "off"
       ],
-      "completed_at": "2026-07-16T08:25:37.006626+00:00",
-      "duration_seconds": 13.336,
+      "completed_at": "2026-08-11T07:33:37.196515+00:00",
+      "duration_seconds": 14.135,
       "log": "artifacts\\quality\\dependency_audit.log",
-      "log_sha256": "389546aabff3ec9204003a6edf3f9e31025696a7d1e4f298876c03a1bca4701e",
+      "log_sha256": "75c3a737b3551a1bc5d2597a9d9fe7a3164d1e69ed313ff9eaeb17c022bdf169",
       "name": "dependency_audit",
       "passed": true,
       "return_code": 0,
-      "started_at": "2026-07-16T08:25:23.670522+00:00"
+      "started_at": "2026-08-11T07:33:23.061979+00:00"
     }
   ],
-  "generated_at": "2026-07-16T08:25:37.008103+00:00",
+  "generated_at": "2026-08-11T07:33:37.197483+00:00",
   "report_version": "2.0",
-  "repository": "C:\\Users\\bobmc\\echo-drive-scanner",
+  "repository": "E:\\tmp\\claude\\C--ECHO-OMEGA-PRIME\\15b11ce6-7682-40d8-8597-eb0569a574db\\scratchpad\\consolidation_work\\echo-drive-scanner",
   "verdict": "PASS"
 }

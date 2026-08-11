@@ -1,7 +1,7 @@
-COMMAND: C:\Users\bobmc\echo-drive-scanner\.venv\Scripts\python.exe -m mypy . --exclude .venv|artifacts|tests
+COMMAND: E:\tmp\claude\C--ECHO-OMEGA-PRIME\15b11ce6-7682-40d8-8597-eb0569a574db\scratchpad\consolidation_work\echo-drive-scanner\.venv\Scripts\python.exe -m mypy . --exclude .venv|artifacts|tests
 RETURN_CODE: 0
 
 STDOUT:
-Success: no issues found in 30 source files
+Success: no issues found in 28 source files
 
 STDERR:

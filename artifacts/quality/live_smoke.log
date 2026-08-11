@@ -1,11 +1,12 @@
-COMMAND: C:\Users\bobmc\echo-drive-scanner\.venv\Scripts\python.exe smoke_live.py
+COMMAND: E:\tmp\claude\C--ECHO-OMEGA-PRIME\15b11ce6-7682-40d8-8597-eb0569a574db\scratchpad\consolidation_work\echo-drive-scanner\.venv\Scripts\python.exe smoke_live.py
 RETURN_CODE: 0
 
 STDOUT:
-[1/4] Creating sample files in E:\tmp\drivescan_smoke_x_1h9a1t\samples
+[1/4] Creating sample files in E:\tmp\drivescan_smoke_dswcpfmx\samples
 [2/4] Running real INTEL_FAST scan into temp db...
+warning: The `fitz` API is deprecated and will be removed in future. Use `import pymupdf` instead.
       scan complete (scan_id=1)
-[3/4] Launching staging server on port 62777...
+[3/4] Launching staging server on port 57886...
 [4/4] Server healthy � running checks:
 
   [PASS] GET /health returns 200 � status=200
@@ -68,55 +69,55 @@ TOTAL: 25 checks, 25 passed, 0 failed
 SMOKE RESULT: PASS
 
 STDERR:
-2026-07-16 03:25:21.777 | INFO     | storage.db:_ensure_schema:497 - Intelligence DB ready at E:\tmp\drivescan_smoke_x_1h9a1t\smoke.db
-2026-07-16 03:25:21.778 | INFO     | scanner:run_scan:327 - Starting intelligence scan: paths=['E:\\tmp\\drivescan_smoke_x_1h9a1t\\samples'], profile=INTEL_FAST
-2026-07-16 03:25:21.784 | INFO     | storage.db:_ensure_schema:497 - Intelligence DB ready at E:\tmp\drivescan_smoke_x_1h9a1t\smoke.db
-2026-07-16 03:25:21.788 | INFO     | storage.db:create_scan:529 - Created scan #1 profile=INTEL_FAST drives=['E:\\tmp\\drivescan_smoke_x_1h9a1t\\samples']
-2026-07-16 03:25:21.798 | INFO     | scanner:run_scan:361 - Disk preflight OK: 46.7GB free
-2026-07-16 03:25:21.810 | INFO     | scanner:run_scan:366 - Phase 1: File Discovery
-2026-07-16 03:25:21.810 | INFO     | scanner:run_scan:377 - Phase 2: Streaming batch sample + store (batch_size=2000)
-2026-07-16 03:25:21.870 | INFO     | scanner:run_scan:497 - Phase 2 complete: 5 files stored in DB
-2026-07-16 03:25:21.884 | INFO     | scanner:run_scan:515 - Library totals � functions:1 patterns:0 schemas:0 endpoints:0 secrets:0
-2026-07-16 03:25:21.884 | INFO     | scanner:run_scan:525 - Phase 3: Engine Classification
-2026-07-16 03:25:21.891 | INFO     | intelligence.engine_client:__init__:94 - EngineClient initialized | base_url=
-2026-07-16 03:25:21.892 | INFO     | intelligence.classifier:classify_batch:518 - Batch classification: 2 Tier1, 3 Tier2, 0 Tier3
-2026-07-16 03:25:21.930 | INFO     | scanner:run_scan:608 - Phase 4: Intelligence Scoring
-2026-07-16 03:25:21.966 | INFO     | scanner:run_scan:620 - Phase 5: Relationship Mapping
-2026-07-16 03:25:21.966 | INFO     | intelligence.relationship_mapper:detect_all:124 - Detecting relationships across 5 files
-2026-07-16 03:25:21.966 | INFO     | intelligence.relationship_mapper:detect_all:165 - Detected 1 relationships: {'duplicates': 1}
-2026-07-16 03:25:21.972 | INFO     | scanner:run_scan:632 - Phase 6: Deduplication
-2026-07-16 03:25:21.973 | INFO     | intelligence.deduplicator:find_duplicates:187 - Finding duplicates across 5 files
-2026-07-16 03:25:21.974 | INFO     | intelligence.deduplicator:find_duplicates:222 - Found 1 duplicate clusters (1 exact, 0 near, 0 semantic), 1 redundant files, 3360 wasted bytes
-2026-07-16 03:25:21.985 | INFO     | scanner:run_scan:645 - Phase 7: Generating Recommendations
-2026-07-16 03:25:21.985 | INFO     | intelligence.recommender:generate_all:528 - Generating recommendations for 5 files
-2026-07-16 03:25:21.985 | INFO     | intelligence.recommender:generate_all:563 - Generated 1 delete recommendation(s)
-2026-07-16 03:25:21.985 | INFO     | intelligence.recommender:generate_all:563 - Generated 1 organize recommendation(s)
-2026-07-16 03:25:21.985 | INFO     | intelligence.recommender:generate_all:577 - Generated 2 total recommendations across 2 categories
-2026-07-16 03:25:21.998 | INFO     | scanner:run_scan:663 - Stage 10: Project Advisor � Generating Project & Program Proposals
-2026-07-16 03:25:21.998 | INFO     | intelligence.project_advisor:analyze:283 - Stage 10: Project Advisor � analyzing 5 files
-2026-07-16 03:25:21.998 | INFO     | intelligence.project_advisor:analyze:314 - Stage 10: Generated 0 project proposals / program recommendations
-2026-07-16 03:25:22.003 | INFO     | scanner:run_scan:719 - Phase 8: Computing Domain Statistics
-2026-07-16 03:25:22.032 | INFO     | scanner:run_scan:775 - Scan 1 complete: 5 files, 5 classified, 1 relationships, 1 duplicate clusters, 2 recommendations, 0.2s
-2026-07-16 03:25:22.038 | DEBUG    | scanner:run_scan:799 - Worker sync disabled (WORKER_SYNC_ENABLED=False)
-2026-07-16 03:25:22.633 | INFO     | storage.db:_ensure_schema:497 - Intelligence DB ready at E:\tmp\drivescan_smoke_x_1h9a1t\smoke.db
-2026-07-16 03:25:23.100 | INFO     | dashboard.server:boundary_and_observability:265 - GET /health -> 200 (3.8ms) client=127.0.0.1 request_id=c8df189c-b782-491d-a5de-ffbfc3c56107
-2026-07-16 03:25:23.125 | INFO     | dashboard.server:boundary_and_observability:265 - GET /health -> 200 (4.1ms) client=127.0.0.1 request_id=e775b1be-8df8-428a-96bb-bfc641b17878
-2026-07-16 03:25:23.153 | INFO     | dashboard.server:boundary_and_observability:265 - GET /api/scan/status -> 200 (1.7ms) client=127.0.0.1 request_id=a50f18d2-b889-4f59-9e4b-96d4720a3c04
-2026-07-16 03:25:23.160 | INFO     | dashboard.server:boundary_and_observability:265 - GET /api/scans/1/stages -> 200 (3.7ms) client=127.0.0.1 request_id=b8660f4d-8fd1-469f-bbdf-a1f1ff87bc45
-2026-07-16 03:25:23.184 | INFO     | dashboard.server:boundary_and_observability:265 - GET /api/storage/summary -> 200 (2.3ms) client=127.0.0.1 request_id=f885527b-f225-4bf2-b6b2-6648de3f92df
-2026-07-16 03:25:23.206 | INFO     | dashboard.server:boundary_and_observability:265 - GET /api/files -> 200 (8.6ms) client=127.0.0.1 request_id=1c6505ff-c23d-4ffe-aa77-b2bf0bbde2ff
-2026-07-16 03:25:23.234 | INFO     | dashboard.server:boundary_and_observability:265 - GET /api/files -> 200 (5.4ms) client=127.0.0.1 request_id=6bc3ee75-82ed-4c2a-b3aa-1a8edea30d62
-2026-07-16 03:25:23.264 | INFO     | dashboard.server:boundary_and_observability:265 - GET /api/files -> 200 (3.0ms) client=127.0.0.1 request_id=9bf0f169-34b0-493c-9aa4-fd8c1163df40
-2026-07-16 03:25:23.279 | INFO     | dashboard.server:boundary_and_observability:265 - GET /api/domains -> 200 (3.2ms) client=127.0.0.1 request_id=1062d446-667b-4cbe-aa8d-b42d80976f38
-2026-07-16 03:25:23.295 | INFO     | dashboard.server:boundary_and_observability:265 - GET /api/duplicates -> 200 (3.0ms) client=127.0.0.1 request_id=1762c86c-c7fd-4242-9bd6-759cddc807af
-2026-07-16 03:25:23.311 | INFO     | dashboard.server:boundary_and_observability:265 - GET /api/recommendations -> 200 (3.2ms) client=127.0.0.1 request_id=23a0bce3-6c1a-455c-87c2-b6042e3e92bb
-2026-07-16 03:25:23.328 | INFO     | dashboard.server:boundary_and_observability:265 - GET /api/scores/top -> 200 (4.4ms) client=127.0.0.1 request_id=fc46e204-0f79-41a5-9baa-597c2246c48c
-2026-07-16 03:25:23.359 | INFO     | dashboard.server:boundary_and_observability:265 - GET /api/scores/risk -> 200 (4.6ms) client=127.0.0.1 request_id=d21df4c3-3476-4fff-8433-e3a25715c790
-2026-07-16 03:25:23.391 | INFO     | dashboard.server:boundary_and_observability:265 - GET /api/scores/distribution -> 200 (5.1ms) client=127.0.0.1 request_id=09aa0a2f-afc2-4956-ae86-6737c04567f8
-2026-07-16 03:25:23.427 | INFO     | dashboard.server:boundary_and_observability:265 - GET /api/export/report -> 200 (10.9ms) client=127.0.0.1 request_id=2c23785c-5bb4-4e12-94b2-8eb8ba5239f9
-2026-07-16 03:25:23.448 | INFO     | dashboard.server:boundary_and_observability:265 - GET /api/timeline -> 200 (1.7ms) client=127.0.0.1 request_id=1b82d547-3ab4-4576-98d4-7bf93af32840
-2026-07-16 03:25:23.452 | INFO     | dashboard.server:boundary_and_observability:265 - GET /api/duplicates -> 200 (2.3ms) client=127.0.0.1 request_id=75d9c2a6-1ecb-458a-aaa7-554756268d5b
-2026-07-16 03:25:23.481 | INFO     | dashboard.server:boundary_and_observability:265 - POST /api/scan/start -> 400 (2.7ms) client=127.0.0.1 request_id=c277b83a-a8ec-434a-bbca-817572ddaa0a
-2026-07-16 03:25:23.495 | INFO     | dashboard.server:boundary_and_observability:265 - POST /api/recommendations/1/execute -> 403 (2.0ms) client=127.0.0.1 request_id=9b957dbd-94a6-494a-b854-88044c21c606
-2026-07-16 03:25:23.510 | INFO     | dashboard.server:boundary_and_observability:265 - GET /api/proposals -> 400 (1.2ms) client=127.0.0.1 request_id=34508629-12b3-4718-8b3c-5dd215195c41
-2026-07-16 03:25:23.525 | INFO     | dashboard.server:boundary_and_observability:265 - GET /api/definitely-not-a-route -> 404 (0.4ms) client=127.0.0.1 request_id=86cc7562-c476-4d7f-be11-df7a78083458
+[32m2026-08-11 02:33:21.192[0m | [1mINFO    [0m | [36mstorage.db[0m:[36m_ensure_schema[0m:[36m497[0m - [1mIntelligence DB ready at E:\tmp\drivescan_smoke_dswcpfmx\smoke.db[0m
+[32m2026-08-11 02:33:21.193[0m | [1mINFO    [0m | [36mscanner[0m:[36mrun_scan[0m:[36m327[0m - [1mStarting intelligence scan: paths=['E:\\tmp\\drivescan_smoke_dswcpfmx\\samples'], profile=INTEL_FAST[0m
+[32m2026-08-11 02:33:21.200[0m | [1mINFO    [0m | [36mstorage.db[0m:[36m_ensure_schema[0m:[36m497[0m - [1mIntelligence DB ready at E:\tmp\drivescan_smoke_dswcpfmx\smoke.db[0m
+[32m2026-08-11 02:33:21.204[0m | [1mINFO    [0m | [36mstorage.db[0m:[36mcreate_scan[0m:[36m529[0m - [1mCreated scan #1 profile=INTEL_FAST drives=['E:\\tmp\\drivescan_smoke_dswcpfmx\\samples'][0m
+[32m2026-08-11 02:33:21.211[0m | [1mINFO    [0m | [36mscanner[0m:[36mrun_scan[0m:[36m361[0m - [1mDisk preflight OK: 31.5GB free[0m
+[32m2026-08-11 02:33:21.222[0m | [1mINFO    [0m | [36mscanner[0m:[36mrun_scan[0m:[36m366[0m - [1mPhase 1: File Discovery[0m
+[32m2026-08-11 02:33:21.222[0m | [1mINFO    [0m | [36mscanner[0m:[36mrun_scan[0m:[36m377[0m - [1mPhase 2: Streaming batch sample + store (batch_size=2000)[0m
+[32m2026-08-11 02:33:21.286[0m | [1mINFO    [0m | [36mscanner[0m:[36mrun_scan[0m:[36m497[0m - [1mPhase 2 complete: 5 files stored in DB[0m
+[32m2026-08-11 02:33:21.299[0m | [1mINFO    [0m | [36mscanner[0m:[36mrun_scan[0m:[36m515[0m - [1mLibrary totals � functions:1 patterns:0 schemas:0 endpoints:0 secrets:0[0m
+[32m2026-08-11 02:33:21.299[0m | [1mINFO    [0m | [36mscanner[0m:[36mrun_scan[0m:[36m525[0m - [1mPhase 3: Engine Classification[0m
+[32m2026-08-11 02:33:21.305[0m | [1mINFO    [0m | [36mintelligence.engine_client[0m:[36m__init__[0m:[36m94[0m - [1mEngineClient initialized | base_url=[0m
+[32m2026-08-11 02:33:21.306[0m | [1mINFO    [0m | [36mintelligence.classifier[0m:[36mclassify_batch[0m:[36m518[0m - [1mBatch classification: 2 Tier1, 3 Tier2, 0 Tier3[0m
+[32m2026-08-11 02:33:21.340[0m | [1mINFO    [0m | [36mscanner[0m:[36mrun_scan[0m:[36m608[0m - [1mPhase 4: Intelligence Scoring[0m
+[32m2026-08-11 02:33:21.372[0m | [1mINFO    [0m | [36mscanner[0m:[36mrun_scan[0m:[36m620[0m - [1mPhase 5: Relationship Mapping[0m
+[32m2026-08-11 02:33:21.373[0m | [1mINFO    [0m | [36mintelligence.relationship_mapper[0m:[36mdetect_all[0m:[36m124[0m - [1mDetecting relationships across 5 files[0m
+[32m2026-08-11 02:33:21.373[0m | [1mINFO    [0m | [36mintelligence.relationship_mapper[0m:[36mdetect_all[0m:[36m165[0m - [1mDetected 1 relationships: {'duplicates': 1}[0m
+[32m2026-08-11 02:33:21.380[0m | [1mINFO    [0m | [36mscanner[0m:[36mrun_scan[0m:[36m632[0m - [1mPhase 6: Deduplication[0m
+[32m2026-08-11 02:33:21.380[0m | [1mINFO    [0m | [36mintelligence.deduplicator[0m:[36mfind_duplicates[0m:[36m187[0m - [1mFinding duplicates across 5 files[0m
+[32m2026-08-11 02:33:21.381[0m | [1mINFO    [0m | [36mintelligence.deduplicator[0m:[36mfind_duplicates[0m:[36m222[0m - [1mFound 1 duplicate clusters (1 exact, 0 near, 0 semantic), 1 redundant files, 3360 wasted bytes[0m
+[32m2026-08-11 02:33:21.392[0m | [1mINFO    [0m | [36mscanner[0m:[36mrun_scan[0m:[36m645[0m - [1mPhase 7: Generating Recommendations[0m
+[32m2026-08-11 02:33:21.392[0m | [1mINFO    [0m | [36mintelligence.recommender[0m:[36mgenerate_all[0m:[36m528[0m - [1mGenerating recommendations for 5 files[0m
+[32m2026-08-11 02:33:21.392[0m | [1mINFO    [0m | [36mintelligence.recommender[0m:[36mgenerate_all[0m:[36m563[0m - [1mGenerated 1 delete recommendation(s)[0m
+[32m2026-08-11 02:33:21.392[0m | [1mINFO    [0m | [36mintelligence.recommender[0m:[36mgenerate_all[0m:[36m563[0m - [1mGenerated 1 organize recommendation(s)[0m
+[32m2026-08-11 02:33:21.392[0m | [1mINFO    [0m | [36mintelligence.recommender[0m:[36mgenerate_all[0m:[36m577[0m - [1mGenerated 2 total recommendations across 2 categories[0m
+[32m2026-08-11 02:33:21.403[0m | [1mINFO    [0m | [36mscanner[0m:[36mrun_scan[0m:[36m663[0m - [1mStage 10: Project Advisor � Generating Project & Program Proposals[0m
+[32m2026-08-11 02:33:21.404[0m | [1mINFO    [0m | [36mintelligence.project_advisor[0m:[36manalyze[0m:[36m283[0m - [1mStage 10: Project Advisor � analyzing 5 files[0m
+[32m2026-08-11 02:33:21.404[0m | [1mINFO    [0m | [36mintelligence.project_advisor[0m:[36manalyze[0m:[36m314[0m - [1mStage 10: Generated 0 project proposals / program recommendations[0m
+[32m2026-08-11 02:33:21.409[0m | [1mINFO    [0m | [36mscanner[0m:[36mrun_scan[0m:[36m719[0m - [1mPhase 8: Computing Domain Statistics[0m
+[32m2026-08-11 02:33:21.437[0m | [1mINFO    [0m | [36mscanner[0m:[36mrun_scan[0m:[36m775[0m - [1mScan 1 complete: 5 files, 5 classified, 1 relationships, 1 duplicate clusters, 2 recommendations, 0.2s[0m
+[32m2026-08-11 02:33:21.441[0m | [34m[1mDEBUG   [0m | [36mscanner[0m:[36mrun_scan[0m:[36m799[0m - [34m[1mWorker sync disabled (WORKER_SYNC_ENABLED=False)[0m
+[32m2026-08-11 02:33:22.053[0m | [1mINFO    [0m | [36mstorage.db[0m:[36m_ensure_schema[0m:[36m497[0m - [1mIntelligence DB ready at E:\tmp\drivescan_smoke_dswcpfmx\smoke.db[0m
+[32m2026-08-11 02:33:22.500[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mGET /health -> 200 (3.8ms) client=127.0.0.1 request_id=78d28361-240b-44cb-8711-1434a1642836[0m
+[32m2026-08-11 02:33:22.527[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mGET /health -> 200 (2.9ms) client=127.0.0.1 request_id=c8c71af9-cea1-4fd5-b21d-f4e0b900bfe4[0m
+[32m2026-08-11 02:33:22.541[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mGET /api/scan/status -> 200 (2.0ms) client=127.0.0.1 request_id=b81c1564-4011-4a39-a94c-91e42415292e[0m
+[32m2026-08-11 02:33:22.557[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mGET /api/scans/1/stages -> 200 (2.6ms) client=127.0.0.1 request_id=fc95171f-2f13-47c9-8e03-2d76b92a5c26[0m
+[32m2026-08-11 02:33:22.572[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mGET /api/storage/summary -> 200 (2.2ms) client=127.0.0.1 request_id=ca5e7281-b7b2-4f1e-9da4-09f788cff64c[0m
+[32m2026-08-11 02:33:22.581[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mGET /api/files -> 200 (7.2ms) client=127.0.0.1 request_id=9a6444a1-1f63-4bfc-9b1b-07ac58c1ccfc[0m
+[32m2026-08-11 02:33:22.607[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mGET /api/files -> 200 (5.5ms) client=127.0.0.1 request_id=c766dda0-9f92-44a5-9469-1ba6241b0f52[0m
+[32m2026-08-11 02:33:22.612[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mGET /api/files -> 200 (2.5ms) client=127.0.0.1 request_id=cc4a83dc-cfa3-41b0-807c-08e5108c3ec3[0m
+[32m2026-08-11 02:33:22.637[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mGET /api/domains -> 200 (4.1ms) client=127.0.0.1 request_id=1b40de2f-8ce6-43f7-89c2-727c1214f981[0m
+[32m2026-08-11 02:33:22.667[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mGET /api/duplicates -> 200 (3.1ms) client=127.0.0.1 request_id=8edb9141-2930-45ed-8f56-96f3fab62f98[0m
+[32m2026-08-11 02:33:22.683[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mGET /api/recommendations -> 200 (3.0ms) client=127.0.0.1 request_id=f06ecada-0615-46d3-8df2-31ec41a4b124[0m
+[32m2026-08-11 02:33:22.689[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mGET /api/scores/top -> 200 (3.4ms) client=127.0.0.1 request_id=3d8b7d14-baa2-4171-b98e-cafd38e9b02b[0m
+[32m2026-08-11 02:33:22.713[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mGET /api/scores/risk -> 200 (4.1ms) client=127.0.0.1 request_id=79d23d1c-c9f9-4dff-819f-c7e5175107fc[0m
+[32m2026-08-11 02:33:22.742[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mGET /api/scores/distribution -> 200 (2.7ms) client=127.0.0.1 request_id=c1a43dd8-d69d-4425-b2f6-f7ba90d6bbab[0m
+[32m2026-08-11 02:33:22.763[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mGET /api/export/report -> 200 (7.6ms) client=127.0.0.1 request_id=89516b25-e0fc-45e9-b2e4-4a4779e644a2[0m
+[32m2026-08-11 02:33:22.787[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mGET /api/timeline -> 200 (1.8ms) client=127.0.0.1 request_id=34e2efc1-9d29-46f6-868d-e3bf0aaa2ffb[0m
+[32m2026-08-11 02:33:22.805[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mGET /api/duplicates -> 200 (3.8ms) client=127.0.0.1 request_id=4ed0ff11-f33d-4997-8623-e7b1a4b3e4d4[0m
+[32m2026-08-11 02:33:22.809[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mPOST /api/scan/start -> 400 (1.6ms) client=127.0.0.1 request_id=c1a9e360-79b2-410c-998e-60ac4a4a8d3f[0m
+[32m2026-08-11 02:33:22.836[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mPOST /api/recommendations/1/execute -> 403 (2.7ms) client=127.0.0.1 request_id=ba9894f9-39c6-4bf5-a4c2-39eb5f96520d[0m
+[32m2026-08-11 02:33:22.863[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mGET /api/proposals -> 400 (0.9ms) client=127.0.0.1 request_id=6ac6bfba-569a-433d-b435-8c5fdff88cfa[0m
+[32m2026-08-11 02:33:22.878[0m | [1mINFO    [0m | [36mdashboard.server[0m:[36mboundary_and_observability[0m:[36m265[0m - [1mGET /api/definitely-not-a-route -> 404 (0.3ms) client=127.0.0.1 request_id=89b11491-0a82-44f7-9fee-09ac6d29fb66[0m

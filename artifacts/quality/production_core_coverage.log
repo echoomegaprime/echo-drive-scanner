@@ -1,11 +1,11 @@
-COMMAND: C:\Users\bobmc\echo-drive-scanner\.venv\Scripts\python.exe -m pytest -q --cov=scanner --cov=storage.db --cov=dashboard.server --cov=dashboard.security --cov=dashboard.api_models --cov=config --cov=intelligence.classifier --cov=intelligence.content_sampler --cov=intelligence.engine_client --cov=intelligence.function_library --cov=intelligence.deduplicator --cov=intelligence.recommender --cov=intelligence.relationship_mapper --cov=intelligence.scorer --cov=intelligence.project_advisor --cov-report=term-missing --cov-report=json:artifacts/production-core-coverage.json --cov-fail-under=55
+COMMAND: E:\tmp\claude\C--ECHO-OMEGA-PRIME\15b11ce6-7682-40d8-8597-eb0569a574db\scratchpad\consolidation_work\echo-drive-scanner\.venv\Scripts\python.exe -m pytest -q --cov=scanner --cov=storage.db --cov=dashboard.server --cov=dashboard.security --cov=dashboard.api_models --cov=config --cov=intelligence.classifier --cov=intelligence.content_sampler --cov=intelligence.engine_client --cov=intelligence.function_library --cov=intelligence.deduplicator --cov=intelligence.recommender --cov=intelligence.relationship_mapper --cov=intelligence.scorer --cov=intelligence.project_advisor --cov-report=term-missing --cov-report=json:artifacts/production-core-coverage.json --cov-fail-under=55
 RETURN_CODE: 0
 
 STDOUT:
 ........................................................................ [ 72%]
 ...........................                                              [100%]
 =============================== tests coverage ================================
-_______________ coverage: platform win32, python 3.13.0-final-0 _______________
+______________ coverage: platform win32, python 3.13.13-final-0 _______________
 
 Name                                  Stmts   Miss Branch BrPart  Cover   Missing
 ---------------------------------------------------------------------------------
@@ -28,6 +28,6 @@ storage\db.py                           512    179    110     30    62%   528, 5
 TOTAL                                  3692   1369   1262    180    59%
 Coverage JSON written to file artifacts/production-core-coverage.json
 Required test coverage of 55% reached. Total coverage: 59.20%
-99 passed in 6.41s
+99 passed in 5.69s
 
 STDERR:

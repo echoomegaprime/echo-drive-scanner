@@ -1,9 +1,9 @@
-COMMAND: C:\Users\bobmc\echo-drive-scanner\.venv\Scripts\python.exe -m pytest -q
+COMMAND: E:\tmp\claude\C--ECHO-OMEGA-PRIME\15b11ce6-7682-40d8-8597-eb0569a574db\scratchpad\consolidation_work\echo-drive-scanner\.venv\Scripts\python.exe -m pytest -q
 RETURN_CODE: 0
 
 STDOUT:
 ........................................................................ [ 72%]
 ...........................                                              [100%]
-99 passed in 3.11s
+99 passed in 2.98s
 
 STDERR:

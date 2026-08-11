@@ -3,7 +3,7 @@ addopts = "-ra --strict-config --strict-markers"
 testpaths = ["tests"]
 filterwarnings = [
   "error",
-  "ignore:Using `httpx` with `starlette.testclient` is deprecated.*:starlette.testclient.StarletteDeprecationWarning",
+  "ignore:Using `httpx` with `starlette.testclient` is deprecated.*:starlette.exceptions.StarletteDeprecationWarning",
 ]
 
 [tool.coverage.run]

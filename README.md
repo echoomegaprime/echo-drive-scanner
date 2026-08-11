@@ -190,7 +190,7 @@ to_dict               |  580
 
 ```powershell
 # Clone
-git clone https://github.com/bobmcwilliams4/echo-drive-scanner
+git clone https://github.com/echoomegaprime/echo-drive-scanner
 cd echo-drive-scanner
 
 # Install
@@ -326,7 +326,8 @@ Echo Omega Prime
 
 ## License
 
-MIT
+MIT -- see [LICENSE](LICENSE). Report a vulnerability via [SECURITY.md](SECURITY.md),
+never as a public issue. Contributions: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 

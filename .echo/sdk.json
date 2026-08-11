@@ -1,0 +1,4 @@
+{
+  "version": 1,
+  "note": "This repo OWNS the echo.drivescan.* SDK namespace -- 12 live capabilities confirmed via echo_search_caps {query:'echo.drivescan'} (cancel, databases, domains, files, functions, health, recommendations, results, scan, scan_status, stages, status), all correctly describing this exact service (Drive Scanner v2.1). This is expected and correct, not a collision -- contracts/sdk_capability_schemas.json in this repo is the source manifest. A broader search ('drive scanner filesystem intelligence duplicate detection function library') returned zero unrelated matches, confirming no OTHER product collides with this namespace."
+}

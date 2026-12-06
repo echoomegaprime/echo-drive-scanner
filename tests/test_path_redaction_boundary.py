@@ -130,12 +130,47 @@ def test_redaction_helper_handles_forward_slashes() -> None:
     assert not RAW_PATH.search(json.dumps(out)), out
 
 
+@pytest.mark.parametrize("path", [
+    "/srv/synthetic fixture/hidden.json",
+    r"Q:\Synthetic Fixture\hidden.json",
+    "Q:/Synthetic Fixture/hidden.json",
+    r"\\fixture-server\share\hidden.json",
+    "//fixture-server/share/hidden.json",
+    "sqlite:////srv/fixture/hidden.json",
+])
+def test_response_scrubs_free_text_keys_and_nested_fields(path):
+    from dashboard.server import _json
+
+    response = _json({"items": [{"detail": f"unavailable {path}", path: "example",
+                                 "file_path": "relative/fixture.txt"}]})
+    record = json.loads(response.body)["items"][0]
+    assert "hidden.json" not in response.body.decode()
+    assert record["detail"].startswith("[path:")
+    assert "file_path" not in record
+
+
+def test_progress_boundary_masks_protected_current_file():
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from dashboard.server import ConnectionManager
+
+    manager = ConnectionManager()
+    socket = AsyncMock()
+    manager.active.append(socket)
+    asyncio.run(manager.broadcast({"phase": "scan", "current_file": "/fixture/personal/family.txt"}))
+    payload = socket.send_json.await_args.args[0]
+    assert payload["phase"] == "scan"
+    assert payload["current_file"] == "[protected]/[redacted]"
+
+
 def test_redaction_helper_accepts_json_encoded_drives() -> None:
     """`drives` arrives as a JSON string from SQLite, not always a list."""
     from dashboard.security import public_scan_record
 
     out = public_scan_record(
-        {"id": 1, "drives": json.dumps(["C:\\Users\\bobmc\\secrets"])}
+        {"id": 1, "drives": json.dumps(["C:\\fixture\\secrets", "Q:\\fixture\\public"])}
     )
-    assert isinstance(out["drives"], list) and out["drives"]
+    assert len(out["drives"]) == 1
+    assert out["drives"][0]["drive"] == "Q:"
     assert not RAW_PATH.search(json.dumps(out)), out

@@ -384,6 +384,27 @@ def test_launcher_contains_trusted_forge_identity_and_personal_protection():
     assert "MEMORY_CORE" in content
 
 
+def test_launcher_keeps_service_in_the_scheduled_task_process_tree():
+    launcher = Path(__file__).resolve().parents[1] / "run_service.ps1"
+    content = launcher.read_text(encoding="utf-8")
+    assert "Start-Process -FilePath $py" in content
+    assert "-Wait" in content
+    assert "-PassThru" in content
+    assert "$service.ExitCode" in content
+    assert "throw \"Intelligent Drive Scanner exited with code" in content
+
+
+def test_scheduled_service_entry_is_single_process_and_headless():
+    entry = Path(__file__).resolve().parents[1] / "service_entry.py"
+    content = entry.read_text(encoding="utf-8")
+    assert "subprocess" not in content
+    assert "Start-Process" not in content
+    assert 'uvicorn.run("dashboard.server:app"' in content
+    assert 'os.environ.setdefault("DRIVESCAN_TRUSTED_CLIENTS", "100.113.87.107")' in content
+    assert "DRIVESCAN_PROTECTED_PATHS" in content
+    assert "reload=False" in content
+
+
 def test_config_defaults_to_loopback_binding():
     import config
 

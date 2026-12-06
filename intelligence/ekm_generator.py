@@ -22,6 +22,25 @@ import httpx
 from loguru import logger
 from pydantic import BaseModel, Field
 
+def _safe_path(raw: str) -> str:
+    """Redact a filesystem path before it leaves this machine.
+
+    These strings are pushed to SHARED_BRAIN / KNOWLEDGE_FORGE / MEMORY_PRIME as
+    free-text ``content``. Because the path is interpolated into prose rather than
+    carried in a ``path`` field, a payload-key audit shows nothing -- which is
+    exactly how three sites here were shipping the operator's real directory
+    layout off-box. Gated on env URLs that are unset today, so it is dormant, not
+    breached; this makes setting one safe instead of a silent exfil.
+    """
+    try:
+        from dashboard.security import redact_path
+
+        return str(redact_path(str(raw or "")).get("display_path") or "")
+    except Exception:  # never let redaction failure become a raw-path fallback
+        return "[path-redacted]"
+
+
+
 SHARED_BRAIN_URL = os.environ.get("DRIVESCAN_SHARED_BRAIN_URL", "")
 MEMORY_PRIME_URL = os.environ.get("DRIVESCAN_MEMORY_PRIME_URL", "")
 KNOWLEDGE_FORGE_URL = os.environ.get("DRIVESCAN_KNOWLEDGE_FORGE_URL", "")
@@ -404,7 +423,7 @@ class EKMGenerator:
             # Push incomplete projects as a batch
             if result.incomplete_projects and SHARED_BRAIN_URL:
                 incomplete_text = "INCOMPLETE PROJECTS DETECTED:\n" + "\n".join(
-                    f"- {p.name} ({p.project_type}) at {p.path}: {p.completeness_pct}% complete, missing {', '.join(p.missing_patterns)}"
+                    f"- {p.name} ({p.project_type}) at {_safe_path(p.path)}: {p.completeness_pct}% complete, missing {', '.join(p.missing_patterns)}"
                     for p in result.incomplete_projects[:20]
                 )
                 try:
@@ -484,7 +503,7 @@ class EKMGenerator:
                         f"{summary.total_size_bytes / (1024 * 1024):.1f} MB, "
                         f"quality={summary.avg_quality_score:.1%}. "
                         f"Topics: {', '.join(summary.key_topics[:5])}. "
-                        f"Top files: {'; '.join(f.get('path', '')[-60:] for f in summary.top_files[:3])}. "
+                        f"Top files: {'; '.join(_safe_path(f.get('path', '')) for f in summary.top_files[:3])}. "
                         f"Recommendations: {'; '.join(summary.recommendations[:3])}"
                     )
                     resp = await client.post(
@@ -538,7 +557,7 @@ class EKMGenerator:
             if result.incomplete_projects and KNOWLEDGE_FORGE_URL:
                 try:
                     incomplete_forge = "INCOMPLETE PROJECTS FROM INTELLIGENCE SCAN:\n" + "\n".join(
-                        f"- {p.name} ({p.project_type}) at {p.path}: {p.completeness_pct}% complete\n  Present: {', '.join(p.present_files)}\n  Missing: {', '.join(p.missing_patterns)}"
+                        f"- {p.name} ({p.project_type}) at {_safe_path(p.path)}: {p.completeness_pct}% complete\n  Present: {', '.join(p.present_files)}\n  Missing: {', '.join(p.missing_patterns)}"
                         for p in result.incomplete_projects[:20]
                     )
                     resp = await client.post(

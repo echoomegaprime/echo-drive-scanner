@@ -1602,8 +1602,8 @@ class IntelligenceDB:
             # Score averages
             avg_row = conn.execute(
                 """SELECT AVG(quality_score) as avg_q, AVG(importance_score) as avg_i,
-                   SUM(CASE WHEN risk_score >= 70 THEN 1 ELSE 0 END) as high_risk,
-                   SUM(CASE WHEN sensitivity_score >= 70 THEN 1 ELSE 0 END) as sensitive
+                   COALESCE(SUM(CASE WHEN risk_score >= 70 THEN 1 ELSE 0 END), 0) as high_risk,
+                   COALESCE(SUM(CASE WHEN sensitivity_score >= 70 THEN 1 ELSE 0 END), 0) as sensitive
                    FROM intelligence_scores WHERE scan_id=?""",
                 (scan_id,),
             ).fetchone()

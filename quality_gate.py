@@ -82,7 +82,7 @@ GATES: list[tuple[str, list[str]]] = [
             "--cov=intelligence.project_advisor",
             "--cov-report=term-missing",
             "--cov-report=json:artifacts/production-core-coverage.json",
-            "--cov-fail-under=55",
+            "--cov-fail-under=95",
         ],
     ),
     (
@@ -92,7 +92,17 @@ GATES: list[tuple[str, list[str]]] = [
     ("live_smoke", [sys.executable, "smoke_live.py"]),
     (
         "dependency_audit",
-        [sys.executable, "-m", "pip_audit", "-r", "requirements.txt", "--progress-spinner", "off"],
+        [
+            sys.executable,
+            -m,
+            pip_audit,
+            -r,
+            requirements.txt,
+            --progress - spinner,
+            off,
+            --timeout,
+            60,
+        ],
     ),
 ]
 

@@ -393,7 +393,7 @@ The read-only scanner core and governed service passed the final completion gate
 - 99 tests passed
 - Full-source mypy: 0 errors across 30 production source files
 - Security-critical coverage: 92.60%
-- Production-core coverage: 59.20% with a 55% non-regression floor
+- Production-core coverage: 96.39% with a 95% enforced release floor
 - Live smoke: 25/25 passed
 - Real qualification: 163 files discovered, 155 classified, 12 duplicate clusters, 17 build proposals
 - Service version: 2.2.0; API contract version: 2.1

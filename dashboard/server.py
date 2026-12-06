@@ -12,6 +12,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from fastapi.exceptions import RequestValidationError
 from fastapi import Body, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -37,6 +39,7 @@ from dashboard.security import (
     public_function_record,
     public_proposal,
     public_scan_record,
+    ui_session_token,
 )
 from storage.db import IntelligenceDB
 from storage.models import Recommendation, ScanProgress
@@ -162,6 +165,23 @@ def _quarantine_files(paths: list[str], scan_id: int) -> list[dict[str, str]]:
     return moved
 
 
+def _oldest_running_scan_id(db: IntelligenceDB) -> int | None:
+    """Return the oldest running scan ID if one survives a restart.
+
+    ``active_tasks`` only protects the current process. If the dashboard is
+    restarted while a scan is still active, the in-memory map goes empty and
+    the UI can start an overlapping scan unless we consult persisted scan
+    state as well.
+    """
+    try:
+        for scan in db.list_scans(limit=50):
+            if getattr(scan, "status", "") == "running" and getattr(scan, "id", None):
+                return int(scan.id)
+    except Exception as exc:
+        logger.opt(exception=exc).warning("Unable to inspect persisted scan state")
+    return None
+
+
 class ConnectionManager:
     """Manage scan-progress WebSocket clients."""
 
@@ -188,6 +208,34 @@ class ConnectionManager:
 
 
 ws_manager = ConnectionManager()
+
+
+
+# ── Read-cap rate limiting ──────────────────────────────────────────────────
+# A populated index of every function and file on a drive is a codebase map;
+# auth now gates who can ask, this bounds how fast they can drain it. Sized well
+# above real use: the dashboard bursts on load and only keeps a 30s WebSocket
+# ping, and FORGE's registered caps are low-volume. 0 disables.
+_RATE_LIMIT_PER_MIN = int(os.environ.get("DRIVESCAN_RATE_LIMIT_PER_MIN", "300"))
+_RATE_BUCKETS: dict[str, list[float]] = {}
+
+
+def _rate_limited(client_key: str) -> tuple[bool, int]:
+    """Sliding 60s window. Returns (limited, retry_after_seconds)."""
+    if _RATE_LIMIT_PER_MIN <= 0:
+        return False, 0
+    now = time.monotonic()
+    hits = _RATE_BUCKETS.setdefault(client_key, [])
+    cutoff = now - 60.0
+    hits[:] = [t for t in hits if t > cutoff]
+    if len(hits) >= _RATE_LIMIT_PER_MIN:
+        return True, max(1, int(60 - (now - hits[0])))
+    hits.append(now)
+    # Bound memory: a rotating client key must not grow this without limit.
+    if len(_RATE_BUCKETS) > 512:
+        for k in [k for k, v in _RATE_BUCKETS.items() if not v or v[-1] < cutoff]:
+            _RATE_BUCKETS.pop(k, None)
+    return False, 0
 
 
 def create_app(
@@ -233,6 +281,10 @@ def create_app(
     @app.middleware("http")
     async def boundary_and_observability(request: Request, call_next: Any) -> Any:
         request_id = request.headers.get("x-request-id") or str(uuid.uuid4())
+        # Stash it so the exception handlers below emit the SAME id the
+        # access log recorded, instead of minting a second one that
+        # correlates with nothing.
+        request.state.request_id = request_id
         start = time.perf_counter()
         response: JSONResponse | Any | None = None
         content_length = request.headers.get("content-length")
@@ -248,9 +300,49 @@ def create_app(
                     {"error": "invalid_content_length", "detail": "invalid header"}, 400
                 )
 
+        # Rate limit read caps. Placed after size validation and before the
+        # auth check is irrelevant either way -- what matters is that /, /static
+        # and /health are exempt so a throttled client can still load the page
+        # and probes keep working.
+        if (
+            response is None
+            and _RATE_LIMIT_PER_MIN > 0
+            and request.url.path.startswith("/api/")
+        ):
+            _key = (_token_from_headers(request.headers)
+                    or (request.client.host if request.client else "unknown"))
+            _limited, _retry = _rate_limited(_key)
+            if _limited:
+                logger.warning(
+                    "Rate limited {} {} request_id={}",
+                    request.method, request.url.path, request_id,
+                )
+                response = _json(
+                    {"error": "rate_limited", "retry_after_s": _retry,
+                     "request_id": request_id}, 429,
+                )
+                response.headers["Retry-After"] = str(_retry)
+
+        # Bootstrap exemptions. The dashboard page is what DELIVERS the token to
+        # the browser, so gating it behind that same token makes the UI
+        # unloadable -- the page 403s, no token is ever issued, and every
+        # subsequent call fails. /health stays open because the prompt scopes
+        # auth to "every non-health cap" and liveness probes must not need a
+        # credential. Static assets carry no data. Nothing here reads the
+        # intelligence DB.
+        # ONLY the page and its assets. /health is deliberately NOT here: the
+        # bootstrap problem is that the page DELIVERS the token, so gating it
+        # makes the UI unloadable. /health has no such circularity, this repo's
+        # own tests assert it stays behind the boundary, and FORGE reaches it by
+        # trusted IP anyway. Exempting it as well was over-reach on my part.
+        _open_path = (
+            request.url.path == "/"
+            or request.url.path.startswith("/static/")
+        )
         if (
             response is None
             and enforce
+            and not _open_path
             and not authorized_client(
                 request.client.host if request.client else None,
                 _token_from_headers(request.headers),
@@ -299,9 +391,57 @@ def create_app(
             response.headers[header] = value
         return response
 
+
+    # ── Structured errors across the boundary ───────────────────────────────
+    # The middleware already emitted {api_version, error, detail, request_id};
+    # route-level failures did not — they returned bare FastAPI {"detail": ...}
+    # with no error code and no correlation id, so a support question could not
+    # be tied to a log line. These handlers give every error the same shape.
+    # `detail` is PRESERVED verbatim so existing callers and tests keep working;
+    # this is additive, not a reshape.
+
+    _ERROR_CODES = {
+        400: "bad_request", 401: "unauthorized", 403: "access_denied",
+        404: "not_found", 409: "conflict", 413: "payload_too_large",
+        422: "validation_failed", 429: "rate_limited", 500: "internal_error",
+        503: "unavailable", 504: "upstream_timeout",
+    }
+
+    def _structured_error_response(request: Request, status: int, detail: Any) -> JSONResponse:
+        return _json(
+            {
+                "error": _ERROR_CODES.get(status, "error"),
+                "detail": detail,
+                "request_id": getattr(request.state, "request_id", None) or str(uuid.uuid4()),
+            },
+            status,
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_exc_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        return _structured_error_response(request, exc.status_code, exc.detail)
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_exc_handler(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        # Field/loc/msg only. pydantic's raw errors carry `input` (the caller's
+        # value) and `ctx`; echoing those back is free reflection of whatever was
+        # sent, which is worth avoiding on an authenticated data service.
+        safe = [
+            {"loc": list(e.get("loc", [])), "msg": e.get("msg", ""), "type": e.get("type", "")}
+            for e in exc.errors()
+        ]
+        return _structured_error_response(request, 422, safe)
+
     @app.get("/", response_class=HTMLResponse)
     async def index(request: Request) -> HTMLResponse:
-        return templates.TemplateResponse(request=request, name="index.html")
+        # The page carries its own token so UI fetches authenticate without
+        # relying on 127.0.0.1 being implicitly trusted.
+        return templates.TemplateResponse(
+            request=request, name="index.html",
+            context={"drivescan_token": ui_session_token()},
+        )
 
     @app.post("/api/scan/start", status_code=202)
     async def start_scan(body: ScanStartRequest) -> JSONResponse:
@@ -313,6 +453,10 @@ def create_app(
                 )
 
         running = [scan_id for scan_id, task in active_tasks.items() if not task.done()]
+        if not running:
+            persisted_running = _oldest_running_scan_id(db)
+            if persisted_running is not None:
+                running = [persisted_running]
         if running:
             return _json(
                 {
@@ -808,9 +952,15 @@ def create_app(
 
     @app.websocket("/api/ws/scan")
     async def ws_scan_progress(websocket: WebSocket) -> None:
+        # A browser WebSocket cannot send custom headers, so the query
+        # parameter is the only way the UI can present a token. Without this,
+        # dropping implicit loopback trust closes the socket 4403 and silently
+        # kills live scan progress in the dashboard.
+        _ws_token = (_token_from_headers(websocket.headers)
+                     or websocket.query_params.get("token", ""))
         if enforce and not authorized_client(
             websocket.client.host if websocket.client else None,
-            _token_from_headers(websocket.headers),
+            _ws_token,
         ):
             await websocket.close(code=4403, reason="access denied")
             return

@@ -139,6 +139,10 @@ def discover_files(
             for filename in filenames:
                 try:
                     filepath = Path(dirpath) / filename
+                    # Directory pruning cannot catch a PROTECTED_PATHS entry that
+                    # names a FILE. Auth-11 family content must never be opened.
+                    if is_protected_path(filepath):
+                        continue
                     # Quick stat to check size
                     try:
                         stat = filepath.stat()
@@ -214,6 +218,12 @@ def discover_files_streaming(
 
             for filename in filenames:
                 file_path = Path(dirpath) / filename
+                # Directory pruning above cannot catch a PROTECTED_PATHS entry
+                # that names a FILE, or a protected file reached through a
+                # non-protected parent. Auth-11 family content must never be
+                # opened, so the check belongs here too.
+                if is_protected_path(file_path):
+                    continue
                 try:
                     stat = file_path.stat()
                     if stat.st_size == 0:

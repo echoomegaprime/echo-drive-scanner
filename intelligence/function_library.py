@@ -229,7 +229,35 @@ def _mask_secret(value: str) -> str:
     logged anywhere — at most the first 2 + last 2 chars survive."""
     if len(value) <= 4:
         return "****"
-    return f"{value[:2]}…{value[-2:]} (len={len(value)})"
+    # Length BUCKET, not the exact length. `len=46` plus the first and last two
+    # characters is a meaningful head start on a known key format; a bucket
+    # preserves the triage signal ("this is key-sized") without the precision.
+    n = len(value)
+    bucket = "<16" if n < 16 else "16-31" if n < 32 else "32-63" if n < 64 else "64+"
+    return f"{value[:2]}…{value[-2:]} (len~{bucket})"
+
+_SECRETLIKE = re.compile(
+    r"""(?x)
+    ^["']?                      # optional opening quote
+    (?:sk|pk|ghp|gho|xox|AKIA|AIza|hf)[-_]?[A-Za-z0-9]{12,}   # known prefixes
+    | ^["']?[A-Za-z0-9+/=_-]{32,}["']?$                       # long opaque blob
+    """
+)
+
+
+def _mask_if_secretlike(value: str) -> str:
+    """Mask a config value that looks like a literal credential.
+
+    A config preview exists so a human can tell what a setting is. That is served
+    equally well by `os.environ.get("X")` and by `[secret ...]` -- but the raw
+    form of the second is a live key sitting in a database that is now, in
+    effect, a credential map.
+    """
+    v = (value or "").strip()
+    if v and _SECRETLIKE.match(v):
+        return _mask_secret(v.strip("\"'"))
+    return value
+
 
 
 def scan_secrets(content: str, path: Path) -> list[dict]:
@@ -383,7 +411,12 @@ def extract_configs(content: str, path: Path, lang: str) -> list[dict]:
                 {
                     "file_path": str(path),
                     "key": m.group(1),
-                    "value_preview": m.group(2).strip()[:80],
+                    # 80 raw characters is enough to carry an entire API key.
+                    # Config VALUES that look like literal secrets are masked;
+                    # ordinary values (os.environ.get(...), ports, paths) pass
+                    # through because their whole diagnostic worth is being
+                    # readable.
+                    "value_preview": _mask_if_secretlike(m.group(2).strip()[:80]),
                     "language": lang,
                 }
             )

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import secrets
 import re
 from collections.abc import Iterable
 from pathlib import Path
@@ -49,6 +50,27 @@ def authorized_client(client_host: str | None, supplied_token: str | None) -> bo
     expected = service_token()
     supplied = (supplied_token or "").strip()
     return bool(expected and supplied and hmac.compare_digest(expected, supplied))
+
+
+_EPHEMERAL_UI_TOKEN = ""
+
+
+def ui_session_token() -> str:
+    """Token handed to the served dashboard page so its own fetches authenticate.
+
+    Returns DRIVESCAN_SERVICE_TOKEN when configured; otherwise a per-process
+    random token, so the UI keeps working on a box that has not set one. This
+    exists so implicit loopback trust can eventually be dropped: today any local
+    process reads the whole surface unauthenticated because 127.0.0.1 is in the
+    trusted list, and the UI is the only thing that actually needs that.
+    """
+    configured = service_token()
+    if configured:
+        return configured
+    global _EPHEMERAL_UI_TOKEN
+    if not _EPHEMERAL_UI_TOKEN:
+        _EPHEMERAL_UI_TOKEN = secrets.token_urlsafe(32)
+    return _EPHEMERAL_UI_TOKEN
 
 
 def path_fingerprint(path: str) -> str:

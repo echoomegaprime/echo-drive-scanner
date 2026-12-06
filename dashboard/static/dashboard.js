@@ -21,10 +21,20 @@ const state = {
 
 // ── API Client ──────────────────────────────────────────────────────────────
 
+// Read once. Served by the index template; empty when the page was not
+// rendered by this app (e.g. a static open), in which case calls fall back
+// to whatever IP trust the server still grants.
+const DRIVESCAN_TOKEN =
+    document.querySelector('meta[name="drivescan-token"]')?.content || '';
+
 async function api(path, options = {}) {
     try {
         const resp = await fetch(path, {
-            headers: { 'Content-Type': 'application/json', ...options.headers },
+            headers: {
+                'Content-Type': 'application/json',
+                ...(DRIVESCAN_TOKEN ? { 'x-drivescan-token': DRIVESCAN_TOKEN } : {}),
+                ...options.headers,
+            },
             ...options,
         });
         if (!resp.ok) throw new Error(`API ${resp.status}: ${await resp.text()}`);
@@ -520,8 +530,19 @@ async function loadTimeline() {
 // ── WebSocket ───────────────────────────────────────────────────────────────
 
 function connectWebSocket() {
+    if (state.wsReconnectTimer) {
+        clearTimeout(state.wsReconnectTimer);
+        state.wsReconnectTimer = null;
+    }
+    if (state.wsPingTimer) {
+        clearInterval(state.wsPingTimer);
+        state.wsPingTimer = null;
+    }
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    state.ws = new WebSocket(`${proto}//${location.host}/api/ws/scan`);
+    // Query param, not a header: browsers cannot set headers on a WebSocket.
+    const wsAuth = DRIVESCAN_TOKEN
+        ? `?token=${encodeURIComponent(DRIVESCAN_TOKEN)}` : '';
+    state.ws = new WebSocket(`${proto}//${location.host}/api/ws/scan${wsAuth}`);
 
     state.ws.onmessage = (event) => {
         const data = JSON.parse(event.data);
@@ -529,7 +550,7 @@ function connectWebSocket() {
     };
 
     state.ws.onclose = () => {
-        setTimeout(connectWebSocket, 3000);
+        state.wsReconnectTimer = setTimeout(connectWebSocket, 3000);
     };
 
     state.ws.onerror = () => {
@@ -537,7 +558,7 @@ function connectWebSocket() {
     };
 
     // Keep alive
-    setInterval(() => {
+    state.wsPingTimer = setInterval(() => {
         if (state.ws && state.ws.readyState === WebSocket.OPEN) {
             state.ws.send('ping');
         }

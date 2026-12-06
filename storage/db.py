@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -503,6 +504,21 @@ def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
+_public_path_filter: ContextVar[Callable[[str], bool] | None] = ContextVar(
+    "scanner_public_path_filter", default=None
+)
+
+
+@contextmanager
+def public_inventory(visible: Callable[[str], bool]) -> Generator[None, None, None]:
+    """Restrict database reads in this request without changing persisted rows."""
+    token = _public_path_filter.set(visible)
+    try:
+        yield
+    finally:
+        _public_path_filter.reset(token)
+
+
 class IntelligenceDB:
     """SQLite intelligence database manager.
 
@@ -545,6 +561,38 @@ class IntelligenceDB:
         conn.execute("PRAGMA cache_size=-64000")  # 64MB cache
         conn.execute("PRAGMA temp_store=MEMORY")
         try:
+            visible = _public_path_filter.get()
+            if visible is not None:
+                conn.create_function("public_path", 1, visible, deterministic=True)
+                # Connection-local views apply before counts, ordering and pagination.
+                # A write-capable scanner connection never installs these views.
+                for table, column in (
+                    ("files", "path"), ("scan_file_observations", "path"),
+                    ("lib_functions", "file_path"), ("databases", "file_path"),
+                    ("db_connections", "file_path"),
+                ):
+                    conn.execute(f"CREATE TEMP VIEW {table} AS SELECT * FROM main.{table} "
+                                 f"WHERE public_path({column})")
+                conn.executescript("""
+                    CREATE TEMP VIEW relationships AS SELECT * FROM main.relationships
+                    WHERE EXISTS (SELECT 1 FROM files f WHERE f.id=source_file_id)
+                      AND EXISTS (SELECT 1 FROM files f WHERE f.id=target_file_id);
+                    CREATE TEMP VIEW duplicate_clusters AS SELECT * FROM main.duplicate_clusters c
+                    WHERE NOT EXISTS (SELECT 1 FROM main.duplicate_members m
+                        WHERE m.cluster_id=c.id
+                          AND NOT EXISTS (SELECT 1 FROM files f WHERE f.id=m.file_id));
+                    CREATE TEMP VIEW project_proposals AS SELECT * FROM main.project_proposals p
+                    WHERE NOT EXISTS (SELECT 1 FROM json_each(
+                        CASE WHEN json_valid(p.source_files) THEN p.source_files ELSE '[]' END)
+                        WHERE NOT public_path(value))
+                      AND (p.source_files IS NULL OR json_valid(p.source_files));
+                    CREATE TEMP VIEW recommendations AS SELECT * FROM main.recommendations r
+                    WHERE (r.affected_files IS NULL OR json_valid(r.affected_files))
+                      AND NOT EXISTS (SELECT 1 FROM json_each(
+                        CASE WHEN json_valid(r.affected_files) THEN r.affected_files ELSE '[]' END)
+                        WHERE NOT EXISTS (SELECT 1 FROM files f WHERE f.id=value));
+                    PRAGMA query_only=ON;
+                """)
             yield conn
         finally:
             conn.close()

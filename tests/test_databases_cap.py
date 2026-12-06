@@ -312,18 +312,17 @@ def test_databases_endpoint_returns_redacted_inventory(app):
     assert resp.status_code == 200
     body = resp.json()
     assert body["api_version"] == "2.1"
-    assert body["database_count"] == 2
+    assert body["database_count"] == 1
     assert body["connection_count"] == 1
-    assert body["database_total"] == 2
+    assert body["database_total"] == 1
     assert body["connection_total"] == 1
 
     blob = json.dumps(body)
     # No raw path fragment ever crosses the boundary.
     assert "Users" not in blob
     assert "bobmc" not in blob
-    # The personal database is flagged protected.
-    protected = [d for d in body["databases"] if d["protected"]]
-    assert len(protected) == 1
+    assert all(not record["protected"] for record in body["databases"])
+    assert app.state.db.count_databases() == 2
 
     conn = body["connections"][0]
     assert conn["engine"] == "postgresql"
@@ -362,4 +361,4 @@ def test_databases_endpoint_bad_body_is_defaulted(app):
     with _client(app) as client:
         resp = client.post("/api/databases")
     assert resp.status_code == 200
-    assert resp.json()["database_count"] == 2
+    assert resp.json()["database_count"] == 1

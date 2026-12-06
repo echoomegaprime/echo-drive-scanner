@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import time
 import uuid
@@ -32,16 +33,19 @@ from dashboard.api_models import (
 from dashboard.security import (
     API_VERSION,
     authorized_client,
+    is_public_inventory_path,
     max_request_bytes,
     public_connection_record,
     public_database_record,
     public_file_record,
     public_function_record,
     public_proposal,
+    public_response,
     public_scan_record,
+    redact_path,
     ui_session_token,
 )
-from storage.db import IntelligenceDB
+from storage.db import IntelligenceDB, public_inventory
 from storage.models import Recommendation, ScanProgress
 
 DASHBOARD_DIR = Path(__file__).resolve().parent
@@ -83,7 +87,7 @@ def _now_iso() -> str:
 def _json(payload: dict[str, Any], status_code: int = 200) -> JSONResponse:
     """Return a versioned JSON response without mutating the source payload."""
     body = {"api_version": API_VERSION, **payload}
-    return JSONResponse(body, status_code=status_code)
+    return JSONResponse(public_response(body), status_code=status_code)
 
 
 def _token_from_headers(headers: Any) -> str:
@@ -198,9 +202,10 @@ class ConnectionManager:
 
     async def broadcast(self, data: dict[str, Any]) -> None:
         dead: list[WebSocket] = []
+        message = public_response({"api_version": API_VERSION, **data})
         for websocket in self.active:
             try:
-                await websocket.send_json({"api_version": API_VERSION, **data})
+                await websocket.send_json(message)
             except Exception:
                 dead.append(websocket)
         for websocket in dead:
@@ -280,7 +285,8 @@ def create_app(
 
     @app.middleware("http")
     async def boundary_and_observability(request: Request, call_next: Any) -> Any:
-        request_id = request.headers.get("x-request-id") or str(uuid.uuid4())
+        supplied_id = request.headers.get("x-request-id", "")
+        request_id = supplied_id if re.fullmatch(r"[\w.-]{1,128}", supplied_id, re.ASCII) else str(uuid.uuid4())
         # Stash it so the exception handlers below emit the SAME id the
         # access log recorded, instead of minting a second one that
         # correlates with nothing.
@@ -363,7 +369,14 @@ def create_app(
                 403,
             )
         elif response is None:
-            response = await call_next(request)
+            if request.method in {"GET", "HEAD"} or request.url.path == "/api/databases":
+                logger.bind(event="scanner.public_inventory", request_id=request_id).debug(
+                    "Applying public inventory projection"
+                )
+                with public_inventory(is_public_inventory_path):
+                    response = await call_next(request)
+            else:
+                response = await call_next(request)
 
         duration_ms = (time.perf_counter() - start) * 1000.0
         logger.log(
@@ -489,7 +502,8 @@ def create_app(
                 "scan_id": scan_id,
                 "run_id": f"drivescan-{scan_id}",
                 "profile": body.profile,
-                "normalized_roots": [Path(path).anchor or Path(path).name for path in body.paths],
+                "normalized_roots": [redact_path(path)["display_path"] for path in body.paths
+                                     if is_public_inventory_path(path)],
                 "status_url": f"/api/scans/{scan_id}/status",
                 "stages_url": f"/api/scans/{scan_id}/stages",
                 "accepted_at": _now_iso(),
@@ -731,9 +745,9 @@ def create_app(
             raise HTTPException(404, "Recommendation not found")
         paths = _affected_paths(db, rec)
         for path in paths:
-            ok, reason = validate_scan_path(path)
-            if not ok:
-                return refuse(f"affected path rejected: {reason}", rec.category, len(paths))
+            ok, _ = validate_scan_path(path)
+            if not ok or not is_public_inventory_path(path):
+                return refuse("affected path rejected", rec.category, len(paths))
         if rec.category == "delete":
             moved = _quarantine_files(paths, rec.scan_id)
             if len(moved) != len(paths) or not moved:
@@ -816,15 +830,21 @@ def create_app(
         seen: set[str] = set()
         drives: list[dict[str, Any]] = []
         for raw_root in roots:
-            anchor = Path(str(raw_root)).anchor or str(raw_root)
+            if not is_public_inventory_path(str(raw_root)):
+                continue
+            anchor = Path(str(raw_root)).anchor
+            label = redact_path(str(raw_root))["drive"] or "[volume]"
             key = anchor.casefold()
             if key in seen:
                 continue
             seen.add(key)
+            if not anchor or anchor.startswith(("\\\\", "//")):
+                drives.append({"drive": label, "state": "unavailable", "health": "unknown"})
+                continue
             try:
                 usage = shutil.disk_usage(anchor)
             except OSError:
-                drives.append({"drive": anchor, "state": "unavailable", "health": "unknown"})
+                drives.append({"drive": label, "state": "unavailable", "health": "unknown"})
                 continue
             used_percent = round((usage.used / usage.total) * 100, 1) if usage.total else 0.0
             state = (
@@ -836,7 +856,7 @@ def create_app(
             )
             drives.append(
                 {
-                    "drive": anchor,
+                    "drive": label,
                     "total_bytes": usage.total,
                     "used_bytes": usage.used,
                     "free_bytes": usage.free,

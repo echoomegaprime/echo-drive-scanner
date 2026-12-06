@@ -82,9 +82,9 @@ def test_functions_endpoint_returns_redacted_corpus(app):
     assert resp.status_code == 200
     body = resp.json()
     assert body["api_version"] == "2.1"
-    assert body["count"] == 2
-    assert body["total"] == 2
-    assert {fn["name"] for fn in body["functions"]} == {"build_widget", "load_secret"}
+    assert body["count"] == 1
+    assert body["total"] == 1
+    assert {fn["name"] for fn in body["functions"]} == {"build_widget"}
     # Highest quality first.
     assert body["functions"][0]["name"] == "build_widget"
 
@@ -100,10 +100,9 @@ def test_functions_endpoint_returns_redacted_corpus(app):
         assert "file_path" not in fn
         assert fn["display_path"].startswith(("…", "[protected]")) or "\\" not in fn["display_path"]
 
-    # A personal path is flagged protected and its raw form never appears.
-    protected = next(fn for fn in body["functions"] if fn["name"] == "load_secret")
-    assert protected["protected"] is True
-    assert "secrets.py" in protected["display_path"]
+    assert "load_secret" not in resp.text
+    assert "secrets.py" not in resp.text
+    assert db.count_functions() == 2  # internal corpus remains intact
     assert "Users" not in json.dumps(body)
     assert "bobmc" not in json.dumps(body)
 

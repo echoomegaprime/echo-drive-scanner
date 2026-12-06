@@ -129,7 +129,7 @@ def test_health_reports_exact_scan_count_not_limit_count(tmp_path):
 def test_file_api_redacts_paths_and_content_samples(tmp_path):
     app = create_app(tmp_path / "redact.db")
     db: IntelligenceDB = app.state.db
-    raw_path = r"C:\Users\bobmc\Documents\personal\secret.txt"
+    raw_path = r"C:\scanner-fixture\documents\shared\example.txt"
     scan_id, _ = seed_scan(db, raw_path)
     with TestClient(app) as client:
         response = client.get(f"/api/files?scan_id={scan_id}")
@@ -139,8 +139,20 @@ def test_file_api_redacts_paths_and_content_samples(tmp_path):
     assert raw_path not in text
     assert "SECRET CONTENT MUST NOT LEAK" not in text
     assert "content_sample" not in item
-    assert item["protected"] is True
+    assert item["protected"] is False
     assert item["path_id"]
+
+
+def test_protected_file_is_absent_from_list_detail_and_scores(tmp_path):
+    app = create_app(tmp_path / "fixture.db")
+    scan_id, file_id = seed_scan(app.state.db, "/fixture/PeRsOnAl/hidden-file.txt")
+    with TestClient(app) as client:
+        for path in ("/api/files", "/api/scores/top", "/api/scores/risk"):
+            response = client.get(path, params={"scan_id": scan_id})
+            assert response.status_code == 200
+            assert response.json()["files"] == []
+        assert client.get(f"/api/files/{file_id}", params={"scan_id": scan_id}).status_code == 404
+    assert app.state.db.get_file(file_id) is not None
 
 
 def test_proposal_api_redacts_source_paths_and_has_no_queue_side_effect(tmp_path):
@@ -148,7 +160,7 @@ def test_proposal_api_redacts_source_paths_and_has_no_queue_side_effect(tmp_path
     db: IntelligenceDB = app.state.db
     scan_id = db.create_scan([str(tmp_path)], "INTEL_FAST")
     db.complete_scan(scan_id, 0, 0, 0, 0, 0.1)
-    raw_path = r"C:\Users\bobmc\Documents\personal\unfinished.py"
+    raw_path = r"C:\scanner-fixture\documents\shared\unfinished.py"
     with db._connect() as conn:
         conn.execute(
             """INSERT INTO project_proposals

@@ -495,7 +495,7 @@ def test_recommendations_endpoint(app, tmp_path):
 
 def test_proposals_redacts_and_reports_no_queue(app, tmp_path):
     ids = seed_completed_scan(app.state.db, tmp_path)
-    raw_path = r"C:\Users\bobmc\personal\unfinished.py"
+    raw_path = r"C:\fixture\public\unfinished.py"
     insert_proposal(app.state.db, ids["scan_id"], raw_path)
     with make_client(app) as c:
         resp = c.get(f"/api/proposals?scan_id={ids['scan_id']}")
@@ -524,8 +524,9 @@ def test_scan_scoped_proposals(app, tmp_path):
     insert_proposal(app.state.db, ids["scan_id"], r"C:\Users\bobmc\personal\x.py")
     with make_client(app) as c:
         payload = c.get(f"/api/scan/{ids['scan_id']}/proposals").json()
-    assert payload["count"] == 1
-    assert payload["completion"] == 1
+    assert payload["count"] == 0
+    assert payload["completion"] == 0
+    assert payload["proposals"] == []
 
 
 # Ã¢â€â‚¬Ã¢â€â‚¬ Storage / scores Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬

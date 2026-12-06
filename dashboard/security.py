@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ntpath
 import os
 import secrets
 import re
 from collections.abc import Iterable
-from pathlib import Path
+from functools import lru_cache
+from pathlib import PureWindowsPath
 from typing import Any
 
 from config import PROTECTED_PATHS
@@ -79,32 +81,50 @@ def path_fingerprint(path: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8", "replace")).hexdigest()[:20]
 
 
-def _protected_names() -> set[str]:
-    names: set[str] = set()
-    for entry in PROTECTED_PATHS:
-        value = entry.strip().rstrip("\\/")
-        if value and not value.startswith("__"):
-            names.add(Path(value).name.casefold())
-    names.update({"personal", "private", "secrets", "credentials", "vault"})
-    return names
+@lru_cache(maxsize=8)
+def _protected_rules(configured: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    roots, patterns = [], []
+    for entry in configured:
+        if entry.strip() and not entry.startswith("__"):
+            value = ntpath.normpath(entry.strip()).casefold()
+            if ntpath.splitdrive(value)[0] or value.startswith("\\"):
+                roots.append(value)
+            else:
+                patterns.append(value)
+    return tuple(roots), tuple(patterns)
+
+
+def is_public_inventory_path(path: str) -> bool:
+    """Match stored paths lexically, including paths collected on a different OS."""
+    if not isinstance(path, str):
+        return False
+    parts = re.split(r"[\\/]+", path.casefold())
+    if any(part in {"personal", "private", "secrets", "credentials", "vault", ".."} for part in parts):
+        return False
+    normalized = ntpath.normpath(path).casefold()
+    roots, patterns = _protected_rules(tuple(PROTECTED_PATHS))
+    return not (
+        normalized.startswith(("\\\\?\\", "\\\\.\\"))
+        or any(normalized == root or normalized.startswith(root.rstrip("\\") + "\\") for root in roots)
+        or any(pattern in normalized for pattern in patterns)
+    )
 
 
 def redact_path(path: str) -> dict[str, Any]:
     """Return an opaque path identity and a non-sensitive display label."""
     raw = str(path or "")
-    normalized = os.path.normpath(raw) if raw else ""
-    parts = [part for part in Path(normalized).parts if part not in ("\\", "/")]
-    protected_names = _protected_names()
-    protected = any(part.casefold() in protected_names for part in parts)
+    parsed = PureWindowsPath(raw)
+    parts = [part for part in parsed.parts if part != parsed.anchor]
+    protected = not is_public_inventory_path(raw)
     leaf = parts[-1] if parts else "unknown"
     parent = parts[-2] if len(parts) > 1 else ""
     if protected:
-        display = f"[protected]/{leaf}"
-    elif parent:
+        display = "[protected]/[redacted]"
+    elif parent and len(parts) > 2:
         display = f"…/{parent}/{leaf}"
     else:
         display = leaf
-    drive = Path(normalized).drive or (parts[0] if parts else "")
+    drive = parsed.drive if re.fullmatch(r"[A-Za-z]:", parsed.drive) else ""
     return {
         "path_id": path_fingerprint(raw),
         "display_path": display,
@@ -136,7 +156,8 @@ def public_scan_record(record: Any) -> dict[str, Any]:
                 drives = [drives] if drives else []
         if not isinstance(drives, list):
             drives = [drives] if drives else []
-        data["drives"] = [redact_path(str(drive)) for drive in drives]
+        data["drives"] = [redact_path(str(drive)) for drive in drives
+                          if is_public_inventory_path(str(drive))]
     return _redact_known_paths(data, {})
 
 
@@ -170,7 +191,9 @@ def public_function_record(record: Any) -> dict[str, Any]:
     the same redaction contract enforced on file findings. Advisory/read-only.
     """
     data = record.model_dump() if hasattr(record, "model_dump") else dict(record)
-    path_info = redact_path(str(data.get("file_path") or ""))
+    source_path = str(data.get("file_path") or "")
+    path_info = redact_path(source_path)
+    replacements = {source_path: f"[path:{path_info['path_id']}]"} if source_path else {}
     patterns = data.get("patterns")
     if isinstance(patterns, str):
         try:
@@ -185,12 +208,12 @@ def public_function_record(record: Any) -> dict[str, Any]:
         "name": data.get("name"),
         "type": "function",
         "language": data.get("language"),
-        "signature": str(data.get("signature") or "")[:500],
-        "docstring": str(data.get("docstring") or "")[:500],
+        "signature": _redact_known_paths(str(data.get("signature") or ""), replacements)[:500],
+        "docstring": _redact_known_paths(str(data.get("docstring") or ""), replacements)[:500],
         "line_number": data.get("line_number"),
         "is_async": bool(data.get("is_async")),
         "quality_score": data.get("quality_score", 0),
-        "patterns": patterns,
+        "patterns": _redact_known_paths(patterns, replacements),
         "arg_count": data.get("arg_count", 0),
         "copies": data.get("copy_count", 1),
         "path_id": path_info["path_id"],
@@ -290,23 +313,38 @@ def public_source_paths(paths: Iterable[str]) -> list[dict[str, Any]]:
     return [redact_path(str(path)) for path in paths]
 
 
-_QUOTED_WINDOWS_PATH = re.compile(r"(?i)(?P<quote>['\"])(?P<path>[A-Z]:\\[^'\"\r\n]+)(?P=quote)")
-_UNQUOTED_WINDOWS_PATH = re.compile(r"(?i)\b[A-Z]:\\(?:[^\\\s]+\\)*[^\\\s,;:)]+")
+# A path in free-form prose can contain whitespace or punctuation. Redact the
+# whole field when its extent is ambiguous, including dictionary keys from JSON.
+_PATH_IN_TEXT = re.compile(
+    r"(?i)(?:(?:file|sqlite):/|(?<!\w)[a-z]:[\\/]|\\\\|(?<![:/\w])//(?=[^/])|(?<![\w/…\]])/(?!/)[^\s/])"
+)
+
+
+def public_response(value: Any) -> Any:
+    """Final projection shared by versioned HTTP responses and scan progress."""
+    if isinstance(value, str):
+        return _redact_absolute_paths(value)
+    if isinstance(value, list):
+        return [public_response(item) for item in value]
+    if isinstance(value, dict):
+        result = {}
+        for key, item in value.items():
+            if key in {"file_path", "path", "source_files", "action_command"}:
+                continue
+            if key in {"status_url", "stages_url"} and isinstance(item, str):
+                if re.fullmatch(r"/api/scans/[0-9]+/(status|stages)", item):
+                    result[key] = item
+                    continue
+            if key == "current_file" and item:
+                item = redact_path(str(item))["display_path"]
+            result[public_response(key)] = public_response(item)
+        return result
+    return value
 
 
 def _redact_absolute_paths(text: str) -> str:
-    """Replace Windows absolute paths in arbitrary proposal prose."""
-
-    def replace_quoted(match: re.Match[str]) -> str:
-        raw_path = match.group("path")
-        return f"{match.group('quote')}[path:{path_fingerprint(raw_path)}]{match.group('quote')}"
-
-    def replace_unquoted(match: re.Match[str]) -> str:
-        raw_path = match.group(0)
-        return f"[path:{path_fingerprint(raw_path)}]"
-
-    text = _QUOTED_WINDOWS_PATH.sub(replace_quoted, text)
-    return _UNQUOTED_WINDOWS_PATH.sub(replace_unquoted, text)
+    """Avoid exposing the tail of an unquoted path containing spaces."""
+    return f"[path:{path_fingerprint(text)}]" if _PATH_IN_TEXT.search(text) else text
 
 
 def _redact_known_paths(value: Any, replacements: dict[str, str]) -> Any:

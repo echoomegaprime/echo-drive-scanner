@@ -2,48 +2,19 @@
 EKM Generator — Generate Echo Knowledge Memories from intelligent scan results.
 =================================================================================
 Groups classified files by domain, finds incomplete projects, suggests new projects
-from gap analysis, and pushes EKMs to Shared Brain / Memory Prime / Knowledge Forge.
+from gap analysis, and returns the generated knowledge for local use.
 """
 
 from __future__ import annotations
 
 import json
-
-# ─── Config ──────────────────────────────────────────────────────────────────
-# Endpoints come from env; empty means "not configured" → pushes are skipped.
-import os
 import re
 from collections import defaultdict
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import httpx
 from loguru import logger
 from pydantic import BaseModel, Field
-
-def _safe_path(raw: str) -> str:
-    """Redact a filesystem path before it leaves this machine.
-
-    These strings are pushed to SHARED_BRAIN / KNOWLEDGE_FORGE / MEMORY_PRIME as
-    free-text ``content``. Because the path is interpolated into prose rather than
-    carried in a ``path`` field, a payload-key audit shows nothing -- which is
-    exactly how three sites here were shipping the operator's real directory
-    layout off-box. Gated on env URLs that are unset today, so it is dormant, not
-    breached; this makes setting one safe instead of a silent exfil.
-    """
-    try:
-        from dashboard.security import redact_path
-
-        return str(redact_path(str(raw or "")).get("display_path") or "")
-    except Exception:  # never let redaction failure become a raw-path fallback
-        return "[path-redacted]"
-
-
-
-SHARED_BRAIN_URL = os.environ.get("DRIVESCAN_SHARED_BRAIN_URL", "")
-MEMORY_PRIME_URL = os.environ.get("DRIVESCAN_MEMORY_PRIME_URL", "")
-KNOWLEDGE_FORGE_URL = os.environ.get("DRIVESCAN_KNOWLEDGE_FORGE_URL", "")
 
 # Minimum file patterns that indicate a "complete" project
 PROJECT_COMPLETENESS_PATTERNS: dict[str, list[str]] = {
@@ -157,7 +128,7 @@ class EKMGenerationResult(BaseModel):
 
 
 class EKMGenerator:
-    """Generate EKMs from intelligent scan results and push to cloud memory."""
+    """Generate local EKMs from intelligent scan results."""
 
     def __init__(self, db: Any) -> None:
         self.db = db
@@ -181,16 +152,10 @@ class EKMGenerator:
             result.domain_summaries, result.incomplete_projects, files
         )
 
-        # Phase 4: Push to cloud
-        pushed = await self._push_to_cloud(result)
-        result.ekms_pushed = pushed
-
-        logger.info(
-            f"EKM generation complete: {len(result.domain_summaries)} domain summaries, "
-            f"{len(result.incomplete_projects)} incomplete projects, "
-            f"{len(result.project_suggestions)} suggestions, "
-            f"{pushed} EKMs pushed to cloud"
-        )
+        logger.bind(
+            event="scanner.ekm.generated", scan_id=scan_id, domains=len(result.domain_summaries),
+            projects=len(result.incomplete_projects), suggestions=len(result.project_suggestions),
+        ).debug("Local EKM generation complete")
         return result
 
     def _build_domain_summary(self, scan_id: int, ds: Any) -> DomainSummaryEKM:
@@ -386,200 +351,3 @@ class EKMGenerator:
 
         suggestions.sort(key=lambda x: {"high": 0, "medium": 1, "low": 2}[x.priority])
         return suggestions[:20]
-
-    async def _push_to_cloud(self, result: EKMGenerationResult) -> int:
-        """Push generated EKMs to Shared Brain, Memory Prime, and Knowledge Forge."""
-        if not (SHARED_BRAIN_URL or MEMORY_PRIME_URL or KNOWLEDGE_FORGE_URL):
-            logger.info("EKM push disabled — no endpoints configured")
-            return 0
-        pushed = 0
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            # Push domain summaries
-            for summary in result.domain_summaries if SHARED_BRAIN_URL else []:
-                content = (
-                    f"DOMAIN SCAN SUMMARY [{summary.domain}]: {summary.file_count} files, "
-                    f"{summary.total_size_bytes / (1024 * 1024):.1f} MB, "
-                    f"quality={summary.avg_quality_score:.1%}. "
-                    f"Topics: {', '.join(summary.key_topics[:5])}. "
-                    f"Recommendations: {'; '.join(summary.recommendations[:3])}"
-                )
-                try:
-                    resp = await client.post(
-                        f"{SHARED_BRAIN_URL}/ingest",
-                        json={
-                            "instance_id": "scanner_ekm_generator",
-                            "role": "assistant",
-                            "content": content,
-                            "importance": 6,
-                            "tags": ["scan", "domain", summary.domain, "ekm"],
-                        },
-                    )
-                    if resp.status_code < 300:
-                        pushed += 1
-                except Exception as e:
-                    result.errors.append(f"Brain push failed for {summary.domain}: {e}")
-                    logger.warning(f"Shared Brain push failed: {e}")
-
-            # Push incomplete projects as a batch
-            if result.incomplete_projects and SHARED_BRAIN_URL:
-                incomplete_text = "INCOMPLETE PROJECTS DETECTED:\n" + "\n".join(
-                    f"- {p.name} ({p.project_type}) at {_safe_path(p.path)}: {p.completeness_pct}% complete, missing {', '.join(p.missing_patterns)}"
-                    for p in result.incomplete_projects[:20]
-                )
-                try:
-                    resp = await client.post(
-                        f"{SHARED_BRAIN_URL}/ingest",
-                        json={
-                            "instance_id": "scanner_ekm_generator",
-                            "role": "assistant",
-                            "content": incomplete_text,
-                            "importance": 7,
-                            "tags": ["scan", "incomplete", "projects", "ekm"],
-                        },
-                    )
-                    if resp.status_code < 300:
-                        pushed += 1
-                except Exception as e:
-                    result.errors.append(f"Incomplete projects push failed: {e}")
-
-            # Push project suggestions
-            if result.project_suggestions and SHARED_BRAIN_URL:
-                suggestions_text = "PROJECT SUGGESTIONS FROM SCAN:\n" + "\n".join(
-                    f"- [{s.priority.upper()}] {s.title}: {s.description} ({s.rationale})"
-                    for s in result.project_suggestions[:10]
-                )
-                try:
-                    resp = await client.post(
-                        f"{SHARED_BRAIN_URL}/ingest",
-                        json={
-                            "instance_id": "scanner_ekm_generator",
-                            "role": "assistant",
-                            "content": suggestions_text,
-                            "importance": 7,
-                            "tags": ["scan", "suggestions", "projects", "ekm"],
-                        },
-                    )
-                    if resp.status_code < 300:
-                        pushed += 1
-                except Exception as e:
-                    result.errors.append(f"Suggestions push failed: {e}")
-
-            # Push to Memory Prime as structured data
-            if MEMORY_PRIME_URL:
-                try:
-                    resp = await client.post(
-                        f"{MEMORY_PRIME_URL}/store",
-                        json={
-                            "category": "scan_intelligence",
-                            "content": json.dumps(
-                                {
-                                    "domains": len(result.domain_summaries),
-                                    "incomplete_projects": len(result.incomplete_projects),
-                                    "suggestions": len(result.project_suggestions),
-                                    "top_domains": [
-                                        {"domain": s.domain, "files": s.file_count}
-                                        for s in sorted(
-                                            result.domain_summaries,
-                                            key=lambda x: x.file_count,
-                                            reverse=True,
-                                        )[:10]
-                                    ],
-                                    "timestamp": datetime.now(UTC).isoformat(),
-                                }
-                            ),
-                            "tags": ["scan", "ekm", "intelligence"],
-                        },
-                    )
-                    if resp.status_code < 300:
-                        pushed += 1
-                except Exception as e:
-                    result.errors.append(f"Memory Prime push failed: {e}")
-
-            # Push domain summaries to Knowledge Forge as individual documents
-            for summary in result.domain_summaries if KNOWLEDGE_FORGE_URL else []:
-                try:
-                    forge_content = (
-                        f"DOMAIN EKM [{summary.domain}]: {summary.file_count} files, "
-                        f"{summary.total_size_bytes / (1024 * 1024):.1f} MB, "
-                        f"quality={summary.avg_quality_score:.1%}. "
-                        f"Topics: {', '.join(summary.key_topics[:5])}. "
-                        f"Top files: {'; '.join(_safe_path(f.get('path', '')) for f in summary.top_files[:3])}. "
-                        f"Recommendations: {'; '.join(summary.recommendations[:3])}"
-                    )
-                    resp = await client.post(
-                        f"{KNOWLEDGE_FORGE_URL}/ingest",
-                        json={
-                            "title": f"Domain EKM: {summary.domain_label or summary.domain}",
-                            "content": forge_content,
-                            "category": "ekm",
-                            "tags": ["ekm", "domain", summary.domain, "scan"],
-                            "metadata": {
-                                "domain": summary.domain,
-                                "file_count": summary.file_count,
-                                "quality": summary.avg_quality_score,
-                                "size_mb": round(summary.total_size_bytes / (1024 * 1024), 1),
-                            },
-                        },
-                    )
-                    if resp.status_code < 300:
-                        pushed += 1
-                except Exception as e:
-                    result.errors.append(f"Knowledge Forge push failed for {summary.domain}: {e}")
-
-            # Push project suggestions to Knowledge Forge
-            if result.project_suggestions and KNOWLEDGE_FORGE_URL:
-                try:
-                    suggestions_forge = "PROJECT SUGGESTIONS FROM INTELLIGENCE SCAN:\n" + "\n".join(
-                        f"[{s.priority.upper()}] {s.title}: {s.description}\n  Rationale: {s.rationale}\n  Domains: {', '.join(s.related_domains)}"
-                        for s in result.project_suggestions[:15]
-                    )
-                    resp = await client.post(
-                        f"{KNOWLEDGE_FORGE_URL}/ingest",
-                        json={
-                            "title": "Intelligence Scan Project Suggestions",
-                            "content": suggestions_forge,
-                            "category": "recommendation",
-                            "tags": ["ekm", "suggestions", "projects", "scan"],
-                            "metadata": {
-                                "suggestion_count": len(result.project_suggestions),
-                                "high_priority": sum(
-                                    1 for s in result.project_suggestions if s.priority == "high"
-                                ),
-                            },
-                        },
-                    )
-                    if resp.status_code < 300:
-                        pushed += 1
-                except Exception as e:
-                    result.errors.append(f"Knowledge Forge suggestions push failed: {e}")
-
-            # Push incomplete projects to Knowledge Forge
-            if result.incomplete_projects and KNOWLEDGE_FORGE_URL:
-                try:
-                    incomplete_forge = "INCOMPLETE PROJECTS FROM INTELLIGENCE SCAN:\n" + "\n".join(
-                        f"- {p.name} ({p.project_type}) at {_safe_path(p.path)}: {p.completeness_pct}% complete\n  Present: {', '.join(p.present_files)}\n  Missing: {', '.join(p.missing_patterns)}"
-                        for p in result.incomplete_projects[:20]
-                    )
-                    resp = await client.post(
-                        f"{KNOWLEDGE_FORGE_URL}/ingest",
-                        json={
-                            "title": "Incomplete Projects Detected",
-                            "content": incomplete_forge,
-                            "category": "audit",
-                            "tags": ["ekm", "incomplete", "projects", "scan"],
-                            "metadata": {
-                                "project_count": len(result.incomplete_projects),
-                                "avg_completeness": round(
-                                    sum(p.completeness_pct for p in result.incomplete_projects)
-                                    / max(len(result.incomplete_projects), 1),
-                                    1,
-                                ),
-                            },
-                        },
-                    )
-                    if resp.status_code < 300:
-                        pushed += 1
-                except Exception as e:
-                    result.errors.append(f"Knowledge Forge incomplete push failed: {e}")
-
-        return pushed

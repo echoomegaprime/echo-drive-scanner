@@ -417,6 +417,8 @@ class IntelligenceScanOrchestrator:
                 records = build_file_records(changed, scan_id)
                 sampled = []
                 for record, sample in zip(records, samples, strict=False):
+                    if sample and sample.detected_domain == "PROTECTED":
+                        continue
                     if sample:
                         record.sha256 = sample.sha256
                         record.xxhash = sample.xxhash

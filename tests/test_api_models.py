@@ -77,6 +77,8 @@ def test_scan_accepted_response_defaults() -> None:
 
 
 def test_error_response_defaults() -> None:
-    err = ErrorResponse(error="bad", detail="d")
+    err = ErrorResponse(error="bad_request", detail="d")
     assert err.api_version == "2.1"
     assert err.request_id is None
+    with pytest.raises(ValidationError):
+        ErrorResponse(error="unregistered_error_code", detail="d")

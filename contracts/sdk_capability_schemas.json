@@ -1,5 +1,44 @@
 {
   "capabilities": {
+    "echo.drivescan.secrets": {
+      "method": "POST",
+      "path": "/api/secrets",
+      "danger_tier": 2,
+      "required_scope": "tier:2",
+      "registration": "pending_broker_signature",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scan_id"],
+        "properties": {
+          "scan_id": {"type": "integer", "minimum": 1},
+          "limit": {"type": "integer", "minimum": 1, "maximum": 1000}
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["findings"],
+        "properties": {
+          "findings": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["provider", "line", "length_bucket"],
+              "properties": {
+                "provider": {"enum": ["openai_key", "anthropic_key", "google_key", "github_token",
+                  "xai_key", "jwt_token", "private_key", "api_key_generic", "password", "secret",
+                  "aws_key", "huggingface_token", "ssn", "cloudflare_r2", "unknown"]},
+                "line": {"type": ["integer", "null"], "minimum": 1},
+                "length_bucket": {"enum": ["<16", "16-31", "32-63", "64+", "unknown"]}
+              }
+            }
+          }
+        }
+      }
+    },
     "echo.drivescan.functions": {
       "input_schema": {
         "additionalProperties": false,

@@ -24,16 +24,18 @@ SUPPORTED_LANGUAGES = {
 }
 
 SECRET_PATTERNS = [
-    (r"sk-[a-zA-Z0-9]{32,}", "openai_key"),
+    (r"sk-(?!ant-)[a-zA-Z0-9_-]{12,}", "openai_key"),
     (r"sk-ant-[a-zA-Z0-9\-_]{32,}", "anthropic_key"),
     (r"AIza[0-9A-Za-z\-_]{35}", "google_key"),
-    (r"ghp_[a-zA-Z0-9]{36}", "github_token"),
+    (r"(?:gh[pousr]_|github_pat_)[a-zA-Z0-9_]{12,}", "github_token"),
     (r"xai-[a-zA-Z0-9]{32,}", "xai_key"),
     (r"eyJ[a-zA-Z0-9\-_]+\.[a-zA-Z0-9\-_]+\.[a-zA-Z0-9\-_]+", "jwt_token"),
-    (r"-----BEGIN (RSA |EC )?PRIVATE KEY-----", "private_key"),
-    (r'[Aa][Pp][Ii][_\-]?[Kk][Ee][Yy]\s*[=:]\s*["\'][a-zA-Z0-9\-_]{16,}', "api_key_generic"),
-    (r'[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]\s*[=:]\s*["\'][^"\']{8,}', "password"),
-    (r'[Ss][Ee][Cc][Rr][Ee][Tt]\s*[=:]\s*["\'][a-zA-Z0-9\-_]{12,}', "secret"),
+    (r"-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|\Z)", "private_key"),
+    (r"""(?i)api[_-]?key["']?\s*[=:]\s*["'](?P<value>[^"'\n]{8,})""", "api_key_generic"),
+    (r"""(?i)password["']?\s*[=:]\s*["'](?P<value>[^"'\n]{1,})""", "password"),
+    (r"""(?i)secret["']?\s*[=:]\s*["'](?P<value>[^"'\n]{1,})""", "secret"),
+    (r"(?:AKIA|ASIA)[A-Z0-9]{16}", "aws_key"),
+    (r"hf_[A-Za-z0-9]{12,}", "huggingface_token"),
     (r"\b\d{3}-\d{2}-\d{4}\b", "ssn"),
     (r"r2_[a-zA-Z0-9]{32,}", "cloudflare_r2"),
 ]
@@ -154,9 +156,9 @@ def extract_python_functions(path: Path, content: str) -> list[dict]:
             {
                 "name": node.name,
                 "language": "python",
-                "signature": signature,
-                "docstring": docstring[:500],
-                "body": body[:4000],
+                "signature": scrub_source(signature),
+                "docstring": scrub_source(docstring)[:500],
+                "body": scrub_source(body)[:4000],
                 "body_hash": _body_hash(body),
                 "file_path": str(path),
                 "line_number": node.lineno,
@@ -207,9 +209,9 @@ def extract_js_functions(path: Path, content: str) -> list[dict]:
                     {
                         "name": name,
                         "language": lang,
-                        "signature": signature,
+                        "signature": scrub_source(signature),
                         "docstring": "",
-                        "body": body[:2000],
+                        "body": scrub_source(body)[:2000],
                         "body_hash": _body_hash(body),
                         "file_path": str(path),
                         "line_number": i,
@@ -224,17 +226,47 @@ def extract_js_functions(path: Path, content: str) -> list[dict]:
     return results
 
 
-def _mask_secret(value: str) -> str:
-    """Mask a matched secret value. The raw match must never be stored or
-    logged anywhere — at most the first 2 + last 2 chars survive."""
-    if len(value) <= 4:
-        return "****"
-    # Length BUCKET, not the exact length. `len=46` plus the first and last two
-    # characters is a meaningful head start on a known key format; a bucket
-    # preserves the triage signal ("this is key-sized") without the precision.
+def _length_bucket(value: str) -> str:
     n = len(value)
-    bucket = "<16" if n < 16 else "16-31" if n < 32 else "32-63" if n < 64 else "64+"
-    return f"{value[:2]}…{value[-2:]} (len~{bucket})"
+    return "<16" if n < 16 else "16-31" if n < 32 else "32-63" if n < 64 else "64+"
+
+
+LENGTH_BUCKETS = {"<16", "16-31", "32-63", "64+", "unknown"}
+SECRET_PROVIDERS = {label for _, label in SECRET_PATTERNS}
+_SENSITIVE_KEY = r"(?:api[_-]?key|password|passwd|secret|token|private[_-]?key|access[_-]?key)"
+_CONFIG_KEY = re.compile(rf"(?:^|[_-]){_SENSITIVE_KEY}(?:$|[_-])", re.I)
+_ASSIGNED_LITERAL = re.compile(
+    rf"""(?ix)(?P<prefix>\b[\w-]*{_SENSITIVE_KEY}[\w-]*["']?\s*[=:]\s*)"""
+    r"""(?:[rbuf]{0,2}(?P<triple>["]{3}|[']{3})[\s\S]*?(?:(?P=triple)|\Z)"""
+    r"""|[rbuf]{0,2}"(?:\\.|[^"\\\n])*(?:"|$)|[rbuf]{0,2}'(?:\\.|[^'\\\n])*(?:'|$)"""
+    r"""|\[redacted\]|[^\s,;}\]]+)""",
+    re.MULTILINE,
+)
+_VALUE_PATTERNS = [re.compile(pattern) for pattern, label in SECRET_PATTERNS
+                   if label not in {"api_key_generic", "password", "secret"}]
+_AUTH_VALUE = re.compile(r"(?i)(\bBearer\s+)[\w./+=~-]+")
+_URI_PASSWORD = re.compile(r"(://[^/\s:@]+:)[^/\s@]+(@)")
+_LEGACY_PREVIEW = re.compile(r".{2}….{2} \(len~(<16|16-31|32-63|64\+)\)")
+
+
+def stored_length_bucket(value: str | None) -> str:
+    """Retain only a known bucket, including when importing an old 2+2 preview."""
+    if value in LENGTH_BUCKETS:
+        return value
+    match = _LEGACY_PREVIEW.fullmatch(value or "")
+    return match.group(1) if match else "unknown"
+
+
+def scrub_source(text: str | None) -> str | None:
+    """Remove credential literals from excerpts before truncation or persistence."""
+    if not text:
+        return text
+    # Handle whole PEM blocks before substitutions can alter their delimiters.
+    for pattern in _VALUE_PATTERNS:
+        text = pattern.sub("[redacted]", text)
+    text = _ASSIGNED_LITERAL.sub(r'\g<prefix>"[redacted]"', text)
+    text = _AUTH_VALUE.sub(r"\1[redacted]", text)
+    return _URI_PASSWORD.sub(r"\1[redacted]\2", text)
 
 _SECRETLIKE = re.compile(
     r"""(?x)
@@ -245,23 +277,19 @@ _SECRETLIKE = re.compile(
 )
 
 
-def _mask_if_secretlike(value: str) -> str:
-    """Mask a config value that looks like a literal credential.
-
-    A config preview exists so a human can tell what a setting is. That is served
-    equally well by `os.environ.get("X")` and by `[secret ...]` -- but the raw
-    form of the second is a live key sitting in a database that is now, in
-    effect, a credential map.
-    """
+def scrub_config(key: str, value: str | None) -> str | None:
+    """Redact sensitive keys, opaque literals and previously masked credentials."""
     v = (value or "").strip()
-    if v and _SECRETLIKE.match(v):
-        return _mask_secret(v.strip("\"'"))
-    return value
+    if v and v != "env_var" and (
+        _CONFIG_KEY.search(key) or _SECRETLIKE.match(v) or _LEGACY_PREVIEW.fullmatch(v)
+    ):
+        return "[redacted]"
+    return scrub_source(value)
 
 
 
 def scan_secrets(content: str, path: Path) -> list[dict]:
-    """Scan content for secret patterns. Returns findings with MASKED previews."""
+    """Locate matching providers and report only the line and a coarse length bucket."""
     findings = []
     for pattern, secret_type in SECRET_PATTERNS:
         for m in re.finditer(pattern, content):
@@ -270,7 +298,7 @@ def scan_secrets(content: str, path: Path) -> list[dict]:
                     "file_path": str(path),
                     "secret_type": secret_type,
                     "line_number": content[: m.start()].count("\n") + 1,
-                    "match_preview": _mask_secret(m.group()),
+                    "length_bucket": _length_bucket(m.groupdict().get("value") or m.group()),
                 }
             )
     return findings
@@ -317,7 +345,7 @@ def extract_schemas(content: str, path: Path, lang: str) -> list[dict]:
                         "file_path": str(path),
                         "schema_type": "sqlite_table",
                         "name": name_m.group(1),
-                        "definition": m.group()[:500],
+                        "definition": scrub_source(m.group())[:500],
                     }
                 )
     elif lang in ("javascript", "typescript"):
@@ -380,7 +408,7 @@ def extract_prompts(content: str, path: Path) -> list[dict]:
                 {
                     "file_path": str(path),
                     "prompt_type": "system_prompt",
-                    "content": body[:1000],
+                    "content": scrub_source(body)[:1000],
                     "length": len(body),
                 }
             )
@@ -392,7 +420,7 @@ def extract_prompts(content: str, path: Path) -> list[dict]:
             {
                 "file_path": str(path),
                 "prompt_type": "chat_system",
-                "content": m.group(1)[:1000],
+                "content": scrub_source(m.group(1))[:1000],
                 "length": len(m.group(1)),
             }
         )
@@ -416,7 +444,7 @@ def extract_configs(content: str, path: Path, lang: str) -> list[dict]:
                     # ordinary values (os.environ.get(...), ports, paths) pass
                     # through because their whole diagnostic worth is being
                     # readable.
-                    "value_preview": _mask_if_secretlike(m.group(2).strip()[:80]),
+                    "value_preview": scrub_config(m.group(1), m.group(2).strip())[:80],
                     "language": lang,
                 }
             )
@@ -444,7 +472,7 @@ def extract_errors(content: str, path: Path, lang: str) -> list[dict]:
                 {
                     "file_path": str(path),
                     "exception_type": m.group(1).strip(),
-                    "handler_body": m.group(2).strip()[:300],
+                    "handler_body": scrub_source(m.group(2).strip())[:300],
                     "language": lang,
                 }
             )
@@ -454,7 +482,7 @@ def extract_errors(content: str, path: Path, lang: str) -> list[dict]:
                 {
                     "file_path": str(path),
                     "exception_type": m.group(1).strip(),
-                    "handler_body": m.group(2).strip()[:300],
+                    "handler_body": scrub_source(m.group(2).strip())[:300],
                     "language": lang,
                 }
             )

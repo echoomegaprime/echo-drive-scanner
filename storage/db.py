@@ -18,6 +18,12 @@ from typing import Any
 
 from loguru import logger
 
+from intelligence.function_library import (
+    SECRET_PROVIDERS,
+    scrub_config,
+    scrub_source,
+    stored_length_bucket,
+)
 from storage.models import (
     Classification,
     DomainStats,
@@ -544,6 +550,35 @@ class IntelligenceDB:
             }
             if "scan_id" not in duplicate_columns:
                 conn.execute("ALTER TABLE duplicate_clusters ADD COLUMN scan_id INTEGER")
+            # Acquire the writer lock before checking the marker. The marker and
+            # all logical row updates commit together, including after a retry.
+            conn.execute("INSERT OR IGNORE INTO schema_info VALUES ('library_scrub_v1', 'pending')")
+            if conn.execute(
+                "SELECT value FROM schema_info WHERE key='library_scrub_v1'"
+            ).fetchone()[0] == "pending":
+                conn.create_function("scrub_source", 1, scrub_source)
+                conn.create_function("scrub_config", 2, scrub_config)
+                conn.create_function("finding_bucket", 1, stored_length_bucket)
+                for table, columns in (
+                    ("files", ("content_sample",)),
+                    ("lib_functions", ("body", "docstring", "signature")),
+                    ("lib_prompts", ("content",)),
+                    ("lib_errors", ("handler_body",)),
+                    ("lib_schemas", ("definition",)),
+                ):
+                    for column in columns:
+                        conn.execute(f"UPDATE {table} SET {column}=scrub_source({column}) "
+                                     f"WHERE {column} IS NOT scrub_source({column})")
+                conn.execute("UPDATE lib_configs SET value_preview=scrub_config(key,value_preview) "
+                             "WHERE value_preview IS NOT scrub_config(key,value_preview)")
+                conn.execute("UPDATE sensitive_findings SET match_preview=finding_bucket(match_preview) "
+                             "WHERE match_preview IS NOT finding_bucket(match_preview)")
+                providers = tuple(sorted(SECRET_PROVIDERS))
+                marks = ",".join("?" for _ in providers)
+                conn.execute(f"UPDATE sensitive_findings SET secret_type='unknown' "
+                             f"WHERE secret_type NOT IN ({marks})", providers)
+                conn.execute("UPDATE schema_info SET value='complete' WHERE key='library_scrub_v1'")
+                logger.bind(event="scanner.library_scrub", version=1).debug("Scrubbed stored excerpts")
             conn.execute(
                 "INSERT OR REPLACE INTO schema_info (key, value) VALUES (?, ?)",
                 ("version", SCHEMA_VERSION),
@@ -569,7 +604,7 @@ class IntelligenceDB:
                 for table, column in (
                     ("files", "path"), ("scan_file_observations", "path"),
                     ("lib_functions", "file_path"), ("databases", "file_path"),
-                    ("db_connections", "file_path"),
+                    ("db_connections", "file_path"), ("sensitive_findings", "file_path"),
                 ):
                     conn.execute(f"CREATE TEMP VIEW {table} AS SELECT * FROM main.{table} "
                                  f"WHERE public_path({column})")
@@ -800,7 +835,7 @@ class IntelligenceDB:
                         file.parent_dir,
                         file.depth,
                         file.is_binary,
-                        file.content_sample,
+                        scrub_source(file.content_sample),
                         file.file_signature,
                         file.scan_id,
                         file.modified_at,
@@ -831,7 +866,7 @@ class IntelligenceDB:
                         file.parent_dir,
                         file.depth,
                         file.is_binary,
-                        file.content_sample,
+                        scrub_source(file.content_sample),
                         file.file_signature,
                         file.scan_id,
                         file.scan_id,
@@ -863,7 +898,7 @@ class IntelligenceDB:
                             f.sha256,
                             f.xxhash,
                             f.mime_type,
-                            f.content_sample,
+                            scrub_source(f.content_sample),
                             f.file_signature,
                             f.scan_id,
                             file_id,
@@ -891,7 +926,7 @@ class IntelligenceDB:
                             f.parent_dir,
                             f.depth,
                             f.is_binary,
-                            f.content_sample,
+                            scrub_source(f.content_sample),
                             f.file_signature,
                             f.scan_id,
                             f.scan_id,
@@ -1762,9 +1797,9 @@ class IntelligenceDB:
                         (
                             f["name"],
                             f["language"],
-                            f["signature"],
-                            f.get("docstring", ""),
-                            f.get("body", ""),
+                            scrub_source(f["signature"]),
+                            scrub_source(f.get("docstring", "")),
+                            scrub_source(f.get("body", "")),
                             f["body_hash"],
                             f["file_path"],
                             f.get("line_number"),
@@ -1818,7 +1853,7 @@ class IntelligenceDB:
                             s["schema_type"],
                             s.get("language", ""),
                             s["file_path"],
-                            s.get("definition", "")[:500],
+                            scrub_source(s.get("definition", ""))[:500],
                             scan_id,
                         ),
                     )
@@ -1857,7 +1892,7 @@ class IntelligenceDB:
                     """,
                         (
                             p["prompt_type"],
-                            p["content"],
+                            scrub_source(p["content"]),
                             p.get("length", 0),
                             p["file_path"],
                             scan_id,
@@ -1880,7 +1915,7 @@ class IntelligenceDB:
                     """,
                         (
                             c["key"],
-                            c.get("value_preview", ""),
+                            scrub_config(c["key"], c.get("value_preview", "")),
                             c.get("language", ""),
                             c["file_path"],
                             scan_id,
@@ -1902,7 +1937,7 @@ class IntelligenceDB:
                     """,
                         (
                             e["exception_type"],
-                            e.get("handler_body", ""),
+                            scrub_source(e.get("handler_body", "")),
                             e.get("language", ""),
                             e["file_path"],
                             scan_id,
@@ -1940,9 +1975,9 @@ class IntelligenceDB:
                     """,
                         (
                             s["file_path"],
-                            s["secret_type"],
+                            s["secret_type"] if s["secret_type"] in SECRET_PROVIDERS else "unknown",
                             s.get("line_number"),
-                            s.get("match_preview", ""),
+                            stored_length_bucket(s.get("length_bucket") or s.get("match_preview")),
                             scan_id,
                         ),
                     )
@@ -1952,6 +1987,23 @@ class IntelligenceDB:
 
             conn.commit()
         return counts
+
+    def secret_finding_summaries(self, scan_id: int, limit: int = 100) -> list[dict[str, Any]]:
+        """Local projection for the pending Tier-2 contract. Return only finding metadata."""
+        if not 1 <= limit <= 1000:
+            raise ValueError("finding limit must be between 1 and 1000")
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT secret_type AS provider, "
+                "CASE WHEN typeof(line_number)='integer' AND line_number >= 1 THEN line_number END "
+                "AS line, match_preview AS length_bucket FROM sensitive_findings "
+                "WHERE scan_id=? ORDER BY id LIMIT ?", (scan_id, limit),
+            )
+            return [
+                {"provider": row["provider"] if row["provider"] in SECRET_PROVIDERS else "unknown",
+                 "line": row["line"], "length_bucket": stored_length_bucket(row["length_bucket"])}
+                for row in rows
+            ]
 
     def update_file_hash(
         self, path: str, sha256: str, xxhash: str, size_bytes: int, modified_at: str, scan_id: int

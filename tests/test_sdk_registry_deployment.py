@@ -23,7 +23,7 @@ def test_manifest_covers_complete_governed_lifecycle() -> None:
     data = load_manifest(MANIFEST)
     validate_manifest(data)
 
-    assert len(data["capabilities"]) == 15
+    assert len(data["capabilities"]) == 16
     assert set(data["capabilities"]) == set(CAPABILITY_METADATA)
     assert {
         "echo.drivescan.health",

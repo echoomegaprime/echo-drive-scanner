@@ -20,6 +20,12 @@ DEFAULT_SQL = ROOT / "contracts" / "sdk_registry_migration_v2_2.sql"
 BASE_URL = "http://100.85.253.44:8460"
 
 CAPABILITY_METADATA: dict[str, dict[str, Any]] = {
+    "echo.drivescan.secrets": {
+        "description": "Metadata-only secret findings for a signed Tier-2 broker request.",
+        "scope": "tier:2",
+        "tier": 2,
+        "timeout": 20,
+    },
     "echo.drivescan.health": {
         "description": "Drive Scanner v2.1: authenticated service and subsystem health.",
         "scope": "tier:0",
@@ -159,6 +165,12 @@ def validate_manifest(data: dict[str, Any]) -> None:
         validate_schema(contract["input_schema"], f"{capability}.input")
         validate_schema(contract["output_schema"], f"{capability}.output")
         metadata = CAPABILITY_METADATA[capability]
+        if capability == "echo.drivescan.secrets" and (
+            contract.get("danger_tier") != metadata["tier"]
+            or contract.get("required_scope") != metadata["scope"]
+            or contract.get("registration") != "pending_broker_signature"
+        ):
+            raise ValueError("secrets view requires a signed Tier-2 broker")
         if method == "POST" and metadata["tier"] < 2:
             raise ValueError(f"mutating capability {capability} must be tier 2+")
         if method == "GET" and metadata["tier"] > 1:
@@ -183,7 +195,9 @@ def render_migration(data: dict[str, Any], base_url: str = BASE_URL) -> str:
         "BEGIN;",
         "-- Generated from contracts/sdk_capability_schemas.json; do not hand-edit.",
     ]
-    for capability in sorted(data["capabilities"]):
+    admitted = sorted(cap for cap, contract in data["capabilities"].items()
+                      if contract.get("registration") != "pending_broker_signature")
+    for capability in admitted:
         contract = data["capabilities"][capability]
         metadata = CAPABILITY_METADATA[capability]
         input_json = json.dumps(contract["input_schema"], sort_keys=True, separators=(",", ":"))
@@ -247,14 +261,14 @@ def render_migration(data: dict[str, Any], base_url: str = BASE_URL) -> str:
                 ]
             )
         )
-    quoted_ids = ", ".join(sql_literal(item) for item in sorted(CAPABILITY_METADATA))
+    quoted_ids = ", ".join(sql_literal(item) for item in admitted)
     statements.extend(
         [
             "",
             "-- Fail closed if the expected capability family is incomplete.",
             "DO $$",
             "BEGIN",
-            f"  IF (SELECT count(*) FROM arcanum_sdk.sdk_capabilities WHERE id IN ({quoted_ids})) <> {len(CAPABILITY_METADATA)} THEN",
+            f"  IF (SELECT count(*) FROM arcanum_sdk.sdk_capabilities WHERE id IN ({quoted_ids})) <> {len(admitted)} THEN",
             "    RAISE EXCEPTION 'Drive Scanner capability reconciliation incomplete';",
             "  END IF;",
             "END $$;",
@@ -289,6 +303,10 @@ def main() -> int:
             {
                 "status": "valid",
                 "capabilities": len(data["capabilities"]),
+                "pending_registration": sorted(
+                    cap for cap, contract in data["capabilities"].items()
+                    if contract.get("registration") == "pending_broker_signature"
+                ),
                 "manifest_sha256": sha256_bytes(args.manifest.read_bytes()),
                 "migration_sha256": sha256_bytes(args.output.read_bytes()),
                 "output": str(args.output),

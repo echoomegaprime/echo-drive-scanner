@@ -23,7 +23,7 @@ from textwrap import dedent
 
 from intelligence.function_library import (
     _body_hash,
-    _mask_secret,
+    _length_bucket,
     _quality_score,
     detect_patterns,
     extract_all,
@@ -285,21 +285,20 @@ def test_js_keywords_are_not_treated_as_functions():
     assert "for" not in names
 
 
-# ── _mask_secret & scan_secrets ───────────────────────────────────────────
+# Finding metadata
 
 
-def test_mask_secret_short_values_fully_hidden():
-    assert _mask_secret("abc") == "****"
-    assert _mask_secret("abcd") == "****"
+def test_length_bucket_hides_short_values():
+    assert _length_bucket("abc") == "<16"
+    assert _length_bucket("abcd") == "<16"
 
 
-def test_mask_secret_long_value_keeps_only_edges():
-    assert _mask_secret("abcdef") == "ab…ef (len~<16)"
+def test_length_bucket_boundaries():
+    assert [_length_bucket("x" * n) for n in (15, 16, 31, 32, 63, 64)] == [
+        "<16", "16-31", "16-31", "32-63", "32-63", "64+"
+    ]
 
 
-# Mask now reports a length BUCKET, not the exact length: `len=43` plus the
-# first/last two characters is a head start on a known key format. Strictly
-# less information than before; the never-stores-raw contract is unchanged.
 def test_scan_secrets_masks_openai_key_and_never_stores_raw():
     raw = "sk-" + "a" * 40
     content = f"KEY = '{raw}'\n"
@@ -307,17 +306,17 @@ def test_scan_secrets_masks_openai_key_and_never_stores_raw():
     types = {f["secret_type"] for f in findings}
     assert "openai_key" in types
     hit = next(f for f in findings if f["secret_type"] == "openai_key")
-    assert hit["match_preview"] == "sk…aa (len~32-63)"
+    assert hit["length_bucket"] == "32-63" and "match_preview" not in hit
     assert hit["line_number"] == 1
     # The raw secret must never survive into the preview.
-    assert raw not in hit["match_preview"]
+    assert raw not in str(hit)
 
 
 def test_scan_secrets_detects_ssn_with_line_number():
     content = "name = 'x'\nssn = 123-45-6789\n"
     findings = scan_secrets(content, PY)
     ssn = next(f for f in findings if f["secret_type"] == "ssn")
-    assert ssn["match_preview"] == "12…89 (len~<16)"
+    assert ssn["length_bucket"] == "<16" and "match_preview" not in ssn
     assert ssn["line_number"] == 2
     assert ssn["file_path"] == str(PY)
 

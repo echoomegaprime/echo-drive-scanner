@@ -1,79 +1,53 @@
-"""Outbound pushes must not carry the operator's real directory layout.
+"""Exercise both local knowledge stages with the legacy destinations configured."""
 
-``ekm_generator`` and ``assimilator`` push summaries to SHARED_BRAIN /
-KNOWLEDGE_FORGE / MEMORY_PRIME when the corresponding DRIVESCAN_*_URL is set.
-Three sites interpolated a raw absolute path directly into the free-text
-``content`` field:
-
-    f"- {p.name} ({p.project_type}) at {p.path}: ..."
-    f"Top files: {'; '.join(f.get('path','')[-60:] ...)}"
-
-Because the path rode inside prose rather than a ``path`` key, an audit of
-payload keys reported zero leaks. It was dormant only because the URLs are unset
-— setting one would have started shipping the directory layout off-box silently.
-
-This test asserts the redaction helper, not the network call: the push path needs
-a live remote, and a test that skips when unreachable would pass while proving
-nothing.
-"""
-
-from __future__ import annotations
-
-import re
-
-RAW_PATH = re.compile(
-    r"""(?ix)
-    [A-Z]:[\\/]{1,2}(?:users|home)[\\/]{1,2}[^"'\s\\/]+
-    | /(?:home|Users)/[^"'\s/]+
-    """
-)
+import asyncio
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 
-def test_safe_path_redacts_windows_and_posix() -> None:
-    from intelligence.ekm_generator import _safe_path
-
-    for raw in (
-        r"C:\Users\bobmc\echo-drive-scanner\intelligence",
-        "C:/Users/bobmc/echo-drive-scanner/proptest",
-        "/home/forge/secrets/keys",
-        "/Users/bobmc/Documents/personal",
-    ):
-        out = _safe_path(raw)
-        assert not RAW_PATH.search(out), f"{raw!r} survived redaction as {out!r}"
-        assert out, "redaction must yield a label, not an empty string"
+def test_environment_destinations_cannot_send_scan_knowledge(tmp_path):
+    env = os.environ.copy()
+    for name in ("SHARED_BRAIN", "KNOWLEDGE_FORGE", "MEMORY_PRIME"):
+        env[f"DRIVESCAN_{name}_URL"] = "http://127.0.0.1:1"
+    # Fresh imports matter because the historical destinations were cached on import.
+    subprocess.run([sys.executable, "-m", "tests.test_egress_path_redaction", str(tmp_path)],
+                   env=env, check=True, timeout=30)
 
 
-def test_safe_path_never_falls_back_to_the_raw_value() -> None:
-    """A redaction failure must not degrade to emitting the original path.
+async def exercise_stages(root):
+    import socket
+    from unittest.mock import patch
 
-    The helper swallows exceptions so a push is never blocked; the danger is that
-    the ``except`` returns the input. Feed it something that is not a str.
-    """
-    from intelligence.ekm_generator import _safe_path
+    from intelligence import assimilator
+    from intelligence.ekm_generator import EKMGenerator
+    from storage.db import IntelligenceDB
+    from storage.models import FileRecord
 
-    class Hostile:
-        def __str__(self) -> str:  # pragma: no cover - exercised via _safe_path
-            raise RuntimeError("boom")
+    db = IntelligenceDB(root / "fixture.db")
+    scan_id = db.create_scan([str(root)], "INTEL_FAST")
+    for name in ("example.py", "extra.py"):
+        path = root / name
+        path.write_text("from fastapi import FastAPI\ndef example():\n    return 1\n")
+        db.upsert_file(FileRecord(scan_id=scan_id, path=str(path), filename=name,
+                                  parent_dir=str(root), size_bytes=path.stat().st_size))
+    templates = root / "templates"
+    templates.mkdir()
 
-    out = _safe_path(Hostile())  # type: ignore[arg-type]
-    assert out == "[path-redacted]", out
+    # Stub sockets inside the running loop so its own local wakeup socket still works.
+    with (patch.object(assimilator, "TEMPLATE_DIR", templates),
+          patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected connection")) as connect,
+          patch.object(socket, "getaddrinfo", side_effect=AssertionError("unexpected DNS lookup")) as dns):
+        generated = await EKMGenerator(db).generate(scan_id)
+        analyzed = await assimilator.Assimilator(db).assimilate(scan_id)
+    connect.assert_not_called()
+    dns.assert_not_called()
+    assert generated.incomplete_projects and generated.ekms_pushed == 0
+    assert analyzed.files_processed == 2 and len(analyzed.code_analyses) == 2
+    assert analyzed.templates_created > 0 and analyzed.knowledge_pushed == 0
+    assert not generated.errors and not analyzed.errors
 
 
-def test_no_raw_path_interpolation_remains_in_egress_source() -> None:
-    """Red CI over the source itself.
-
-    The leak was a formatting choice, not a data-flow bug, so the durable guard
-    is at the text level: no outbound content string may interpolate a bare path
-    attribute again.
-    """
-    import pathlib
-
-    import intelligence.ekm_generator as mod
-
-    src = pathlib.Path(str(mod.__file__)).read_text(encoding="utf-8")
-    offenders = [
-        line.strip()
-        for line in src.splitlines()
-        if re.search(r'\{p\.path\}|\bpath\b[^\n]*\[-60:\]', line)
-    ]
-    assert not offenders, "raw path interpolated into outbound content:\n" + "\n".join(offenders)
+if __name__ == "__main__":
+    asyncio.run(exercise_stages(Path(sys.argv[1])))

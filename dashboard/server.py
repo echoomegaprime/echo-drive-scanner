@@ -9,6 +9,7 @@ import re
 import shutil
 import time
 import uuid
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ from starlette.requests import Request
 from config import LOG_DIR, PROJECT_ROOT, ScanConfig, validate_scan_path
 from dashboard.api_models import (
     DatabasesQueryRequest,
+    ErrorCode,
     RecommendationExecuteRequest,
     ScanCancelRequest,
     ScanStartRequest,
@@ -78,6 +80,7 @@ SECURITY_HEADERS = {
 
 AUDIT_LOG_PATH = LOG_DIR / "actions_audit.jsonl"
 QUARANTINE_DIR = PROJECT_ROOT / "quarantine"
+_request_id: ContextVar[str] = ContextVar("scanner_request_id", default="")
 
 
 def _now_iso() -> str:
@@ -87,6 +90,10 @@ def _now_iso() -> str:
 def _json(payload: dict[str, Any], status_code: int = 200) -> JSONResponse:
     """Return a versioned JSON response without mutating the source payload."""
     body = {"api_version": API_VERSION, **payload}
+    if status_code >= 400:
+        body["error"] = ErrorCode(body["error"])
+        if _request_id.get():
+            body.setdefault("request_id", _request_id.get())
     return JSONResponse(public_response(body), status_code=status_code)
 
 
@@ -298,12 +305,14 @@ def create_app(
             try:
                 if int(content_length) > max_request_bytes():
                     response = _json(
-                        {"error": "request_too_large", "detail": "request body exceeds policy"},
+                        {"error": "request_too_large", "detail": "request body exceeds policy",
+                         "request_id": request_id},
                         413,
                     )
             except ValueError:
                 response = _json(
-                    {"error": "invalid_content_length", "detail": "invalid header"}, 400
+                    {"error": "invalid_content_length", "detail": "invalid header",
+                     "request_id": request_id}, 400
                 )
 
         # Rate limit read caps. Placed after size validation and before the
@@ -315,8 +324,7 @@ def create_app(
             and _RATE_LIMIT_PER_MIN > 0
             and request.url.path.startswith("/api/")
         ):
-            _key = (_token_from_headers(request.headers)
-                    or (request.client.host if request.client else "unknown"))
+            _key = request.client.host if request.client else "unknown"
             _limited, _retry = _rate_limited(_key)
             if _limited:
                 logger.warning(
@@ -369,14 +377,18 @@ def create_app(
                 403,
             )
         elif response is None:
-            if request.method in {"GET", "HEAD"} or request.url.path == "/api/databases":
-                logger.bind(event="scanner.public_inventory", request_id=request_id).debug(
-                    "Applying public inventory projection"
-                )
-                with public_inventory(is_public_inventory_path):
+            token = _request_id.set(request_id)
+            try:
+                if request.method in {"GET", "HEAD"} or request.url.path == "/api/databases":
+                    logger.bind(event="scanner.public_inventory", request_id=request_id).debug(
+                        "Applying public inventory projection"
+                    )
+                    with public_inventory(is_public_inventory_path):
+                        response = await call_next(request)
+                else:
                     response = await call_next(request)
-            else:
-                response = await call_next(request)
+            finally:
+                _request_id.reset(token)
 
         duration_ms = (time.perf_counter() - start) * 1000.0
         logger.log(
@@ -399,7 +411,10 @@ def create_app(
         logger.opt(exception=exc).error(
             "Unhandled error on {} {}", request.method, request.url.path
         )
-        response = _json({"error": "internal_error", "detail": "An internal error occurred."}, 500)
+        request_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())
+        response = _json({"error": "internal_error", "detail": "An internal error occurred.",
+                          "request_id": request_id}, 500)
+        response.headers["X-Request-ID"] = request_id
         for header, value in SECURITY_HEADERS.items():
             response.headers[header] = value
         return response
@@ -592,7 +607,9 @@ def create_app(
         return _json({"scan_id": sid, "files": items, "count": len(items)})
 
     @app.get("/api/files/{file_id}")
-    async def get_file_detail(file_id: int, scan_id: int | None = None) -> JSONResponse:
+    async def get_file_detail(
+        file_id: int, scan_id: int | None = None, limit: int = Query(default=1000, ge=1, le=1000)
+    ) -> JSONResponse:
         sid = resolve_scan_id(scan_id)
         file = db.get_file(file_id)
         if not file or sid is None:
@@ -607,10 +624,10 @@ def create_app(
                 "file": public_file_record(file),
                 "score": score.model_dump() if score and score.scan_id == sid else None,
                 "classifications": [
-                    c.model_dump() for c in db.get_classifications(file_id) if c.scan_id == sid
+                    c.model_dump() for c in db.get_classifications(file_id, scan_id=sid, limit=limit)
                 ],
                 "relationships": [
-                    r.model_dump() for r in db.get_file_relationships(file_id) if r.scan_id == sid
+                    r.model_dump() for r in db.get_file_relationships(file_id, scan_id=sid, limit=limit)
                 ],
             }
         )

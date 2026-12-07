@@ -712,10 +712,15 @@ def validate_scan_path(
     if not raw_path or any(ord(char) < 32 for char in raw_path):
         return False, "cannot resolve path: empty value or control character"
 
+    # The lexical check also protects an alias located inside a personal tree.
+    if "personal" in raw_path.replace("\\", "/").casefold().split("/"):
+        return False, "path is inside a protected personal directory"
     try:
         resolved = Path(path).resolve()
-    except (OSError, ValueError) as e:
+    except (OSError, RuntimeError, ValueError) as e:
         return False, f"cannot resolve path: {e}"
+    if "personal" in {part.casefold() for part in resolved.parts}:
+        return False, "path resolves inside a protected personal directory"
     norm = _norm(resolved)
 
     for entry in protected:

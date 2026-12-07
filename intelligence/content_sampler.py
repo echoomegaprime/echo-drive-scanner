@@ -192,15 +192,13 @@ class ContentSampler:
 
         # str() first: callers (and the existing test doubles) may pass a
         # duck-typed path object, and is_protected_path -> os.path.realpath
-        # rejects anything that is not str/bytes/PathLike. A protection gate that
-        # raises on an unfamiliar type would break legitimate callers, so it
-        # coerces and, if that still fails, falls through to normal handling --
-        # the scanner's own walk-level checks remain the primary defence.
+        # rejects anything that is not str/bytes/PathLike.
         try:
             _is_protected = is_protected_path(str(path))
         except Exception:
-            _is_protected = False
+            _is_protected = True
         if _is_protected:
+            logger.bind(event="sample_skipped", reason="protected_path").debug("Sample skipped")
             # FileSample is a strict model with no skip fields; return an
             # empty-content sample so callers see the file existed but no bytes
             # were ever read from it.

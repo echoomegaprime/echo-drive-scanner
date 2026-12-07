@@ -1053,12 +1053,15 @@ class IntelligenceDB:
             conn.commit()
             return len(classifications)
 
-    def get_classifications(self, file_id: int) -> list[Classification]:
-        """Get all classifications for a file."""
+    def get_classifications(
+        self, file_id: int, *, scan_id: int | None = None, limit: int = -1
+    ) -> list[Classification]:
+        """Get classifications for a file, optionally restricted to a scan and page."""
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM classifications WHERE file_id=? ORDER BY score DESC",
-                (file_id,),
+                """SELECT * FROM classifications WHERE file_id=? AND (? IS NULL OR scan_id=?)
+                   ORDER BY score DESC, id LIMIT ?""",
+                (file_id, scan_id, scan_id, limit),
             ).fetchall()
             return [Classification(**dict(r)) for r in rows]
 
@@ -1297,14 +1300,16 @@ class IntelligenceDB:
             conn.commit()
             return len(rels)
 
-    def get_file_relationships(self, file_id: int) -> list[Relationship]:
+    def get_file_relationships(
+        self, file_id: int, *, scan_id: int | None = None, limit: int = -1
+    ) -> list[Relationship]:
         """Get all relationships for a file (as source or target)."""
         with self._connect() as conn:
             rows = conn.execute(
                 """SELECT * FROM relationships
-                   WHERE source_file_id=? OR target_file_id=?
-                   ORDER BY confidence DESC""",
-                (file_id, file_id),
+                   WHERE (source_file_id=? OR target_file_id=?) AND (? IS NULL OR scan_id=?)
+                   ORDER BY confidence DESC, id LIMIT ?""",
+                (file_id, file_id, scan_id, scan_id, limit),
             ).fetchall()
             return [Relationship(**dict(r)) for r in rows]
 

@@ -32,9 +32,18 @@ _TIER2_ROUTES = (
 
 
 def tier2_key() -> bytes:
-    """The configured signing key, or empty when none (or one too short to use) is set."""
+    """The key to sign with, or empty when it is unset or too short to use.
+
+    An empty result is not a reason to skip the check. ``tier2_required`` is
+    that decision: a short configured key must fail closed.
+    """
     key = os.environ.get("DRIVESCAN_TIER2_HMAC_KEY", "").strip().encode()
     return key if len(key) >= MIN_KEY_BYTES else b""
+
+
+def tier2_required() -> bool:
+    """True when a signing key is set, including one too short to sign with."""
+    return bool(os.environ.get("DRIVESCAN_TIER2_HMAC_KEY", "").strip())
 
 
 def is_tier2(method: str, path: str) -> bool:

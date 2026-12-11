@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import socket
@@ -17,7 +18,7 @@ from fastapi.testclient import TestClient
 
 from dashboard import tier2
 from dashboard.broker import create_broker, require_loopback
-from dashboard.server import create_app
+from dashboard.server import Tier2BodyGuard, create_app
 
 ROOT = Path(__file__).resolve().parents[1]
 KEY = "synthetic-tier2-key-0123456789abcdef"
@@ -56,6 +57,107 @@ def test_signature_covers_every_part_and_is_single_use():
 def test_short_keys_are_not_used(monkeypatch):
     monkeypatch.setenv("DRIVESCAN_TIER2_HMAC_KEY", "short")
     assert tier2.tier2_key() == b""
+    # Set is not the same as absent: the route must stay closed.
+    assert tier2.tier2_required() is True
+
+
+def test_blank_key_is_not_required(monkeypatch):
+    monkeypatch.setenv("DRIVESCAN_TIER2_HMAC_KEY", "   ")
+    assert tier2.tier2_required() is False
+    assert tier2.tier2_key() == b""
+
+
+def test_short_key_keeps_scanner_tier2_routes_closed(tmp_path, monkeypatch):
+    """A key that is set but too short must not disable the check."""
+    monkeypatch.setenv("DRIVESCAN_TIER2_HMAC_KEY", "short-key-not-32-bytes")
+    client = TestClient(create_app(db_path=tmp_path / "short.db", enforce_access=False))
+    body = json.dumps({"limit": 1, "include_schema": False, "scan_id": 4}).encode()
+    reply = client.post(
+        "/api/databases", content=body, headers={"content-type": "application/json"}
+    )
+    assert reply.status_code == 403
+    assert reply.json()["error"] == "access_denied"
+    assert reply.headers["x-content-type-options"] == "nosniff"
+
+
+def test_guard_replays_the_signed_body(monkeypatch):
+    """The route must see the bytes the signature covered, from a one-shot stream."""
+    monkeypatch.setenv("DRIVESCAN_TIER2_HMAC_KEY", KEY)
+    seen: dict[str, bytes] = {}
+
+    async def downstream(scope, receive, send):
+        del scope
+        message = await receive()
+        seen["body"] = message.get("body", b"")
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    async def scenario():
+        guard = Tier2BodyGuard(downstream, tier2.Verifier())
+        body = b'{"limit":1,"scan_id":4}'
+        signed = tier2.sign(KEY.encode(), "POST", "/api/databases", "scan=1", body)
+        scope = {
+            "type": "http",
+            "http_version": "1.1",
+            "method": "POST",
+            "path": "/api/databases",
+            "raw_path": b"/api/databases",
+            "query_string": b"scan=1",
+            "headers": [(name.encode(), value.encode()) for name, value in signed.items()],
+            "scheme": "http",
+            "client": ("127.0.0.1", 1234),
+            "server": ("127.0.0.1", 80),
+            "root_path": "",
+            "state": {"request_id": "req-1"},
+        }
+        incoming = [{"type": "http.request", "body": body, "more_body": False}]
+
+        async def receive():
+            if incoming:
+                return incoming.pop(0)
+            return {"type": "http.disconnect"}
+
+        sent: list[dict] = []
+
+        async def send(message):
+            sent.append(message)
+
+        await guard(scope, receive, send)
+        return sent
+
+    sent = asyncio.run(scenario())
+    assert seen["body"] == b'{"limit":1,"scan_id":4}'
+    assert sent[0]["status"] == 200
+
+
+def test_signed_body_is_the_query_the_route_applies(tmp_path, configured):
+    """The handler must apply the bytes the signature covers, not the model defaults."""
+    client = TestClient(create_app(db_path=tmp_path / "body.db", enforce_access=False))
+    body = json.dumps({"limit": 1, "include_schema": False, "scan_id": 4}).encode()
+    headers = {
+        "content-type": "application/json",
+        **tier2.sign(KEY.encode(), "POST", "/api/databases", "", body),
+    }
+    reply = client.post("/api/databases", content=body, headers=headers)
+    assert reply.status_code == 200
+    assert reply.json()["scan_id"] == 4
+
+    other = json.dumps({"limit": 1, "include_schema": False, "scan_id": 9}).encode()
+    forged = {
+        "content-type": "application/json",
+        **tier2.sign(KEY.encode(), "POST", "/api/databases", "", body),
+    }
+    rejected = client.post("/api/databases", content=other, headers=forged)
+    assert rejected.status_code == 403
+
+
+def test_broker_short_key_refuses_tier2(monkeypatch):
+    monkeypatch.setenv("DRIVESCAN_BROKER_TOKEN", BROKER_TOKEN)
+    monkeypatch.setenv("DRIVESCAN_SERVICE_TOKEN", SERVICE_TOKEN)
+    monkeypatch.setenv("DRIVESCAN_TIER2_HMAC_KEY", "short")
+    client = TestClient(create_broker("http://127.0.0.1:1"))
+    reply = client.post("/api/databases", headers=AUTH, content=b"{}")
+    assert reply.status_code == 403
 
 
 @pytest.mark.parametrize("path", ["/api/databases", "/api/databases/", "/api/recommendations/7/execute"])
@@ -126,13 +228,18 @@ def _free_port() -> int:
 
 
 def _call(url: str, headers: dict, data: bytes | None = None) -> int:
+    status, _payload = _exchange(url, headers, data)
+    return status
+
+
+def _exchange(url: str, headers: dict, data: bytes | None = None) -> tuple[int, bytes]:
     request = urllib.request.Request(url, data=data, headers=headers, method="POST" if data else "GET")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(request, timeout=10) as reply:
-            return reply.status
+            return reply.status, reply.read()
     except urllib.error.HTTPError as error:
-        return error.code
+        return error.code, error.read()
 
 
 def test_real_processes_end_to_end(tmp_path):
@@ -172,11 +279,13 @@ def test_real_processes_end_to_end(tmp_path):
         assert _call(f"{scanner}/api/storage/summary", {}) == 403
         assert _call(f"{broker}/api/storage/summary", {}) == 401
         assert _call(f"{broker}/api/storage/summary", AUTH) == 200
-        body = b'{"limit": 5}'
+        body = b'{"limit":1,"include_schema":false,"scan_id":4}'
         headers = {**AUTH, "content-type": "application/json"}
         assert _call(f"{broker}/api/databases", headers, body) == 403
         signed = {**headers, **tier2.sign(KEY.encode(), "POST", "/api/databases", "", body)}
-        assert _call(f"{broker}/api/databases", signed, body) == 200
+        status, payload = _exchange(f"{broker}/api/databases", signed, body)
+        assert status == 200
+        assert json.loads(payload)["scan_id"] == 4
         assert _call(f"{broker}/api/databases", signed, body) == 403
     finally:
         for process in processes:

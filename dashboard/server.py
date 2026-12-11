@@ -14,15 +14,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from starlette.exceptions import HTTPException as StarletteHTTPException
-from fastapi.exceptions import RequestValidationError
 from fastapi import Body, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from loguru import logger
 from pydantic import ValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from config import LOG_DIR, PROJECT_ROOT, ScanConfig, validate_scan_path
 from dashboard import tier2
@@ -96,6 +97,112 @@ def _json(payload: dict[str, Any], status_code: int = 200) -> JSONResponse:
         if _request_id.get():
             body.setdefault("request_id", _request_id.get())
     return JSONResponse(public_response(body), status_code=status_code)
+
+
+class Tier2BodyGuard:
+    """Prove a Tier-2 body, then hand those same bytes to the route.
+
+    The scanner's other checks live in ``BaseHTTPMiddleware``. Reading the body
+    there and then calling ``call_next`` drops the signed bytes on Starlette
+    0.36 (the floor ``fastapi>=0.110`` allows): the route sees an empty body and
+    applies ``DatabasesQueryRequest`` defaults the signature never covered.
+    This guard sits inside that middleware, reads the ASGI stream once, and
+    replays the verified body. A key that is set but shorter than 32 bytes is
+    refused before the stream is read.
+    """
+
+    def __init__(self, app: ASGIApp, verifier: tier2.Verifier) -> None:
+        self.app = app
+        self.verifier = verifier
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        method = scope.get("method", "")
+        path = scope.get("path", "")
+        if not tier2.tier2_required() or not tier2.is_tier2(method, path):
+            await self.app(scope, receive, send)
+            return
+        request_id = str((scope.get("state") or {}).get("request_id") or "")
+        key = tier2.tier2_key()
+        if not key:
+            self._deny(method, path, "key_too_short", request_id)
+            await self._deny_response(scope, send, request_id)
+            return
+        body, complete = await _read_request_body(receive, max_request_bytes())
+        if body is None:
+            payload: dict[str, Any] = {
+                "error": "request_too_large",
+                "detail": "request body exceeds policy",
+            }
+            if request_id:
+                payload["request_id"] = request_id
+            response = _json(payload, 413)
+            await response(scope, _disconnect, send)
+            return
+        if not complete:
+            self._deny(method, path, "incomplete_body", request_id)
+            await self._deny_response(scope, send, request_id)
+            return
+        headers = {
+            name.decode("latin-1").lower(): value.decode("latin-1")
+            for name, value in scope.get("headers", [])
+        }
+        query = scope.get("query_string", b"").decode()
+        problem = self.verifier.problem(key, headers, method, path, query, body)
+        if problem:
+            self._deny(method, path, problem, request_id)
+            await self._deny_response(scope, send, request_id)
+            return
+        replayed = False
+
+        async def replay() -> dict[str, Any]:
+            nonlocal replayed
+            if replayed:
+                return {"type": "http.disconnect"}
+            replayed = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        await self.app(scope, replay, send)
+
+    def _deny(self, method: str, path: str, reason: str, request_id: str) -> None:
+        logger.warning(
+            "Denied unsigned tier-2 request {} {} reason={} request_id={}",
+            method, path, reason, request_id,
+        )
+
+    async def _deny_response(self, scope: Scope, send: Send, request_id: str) -> None:
+        payload: dict[str, Any] = {
+            "error": "access_denied",
+            "detail": "tier-2 signature required",
+        }
+        if request_id:
+            payload["request_id"] = request_id
+        await _json(payload, 403)(scope, _disconnect, send)
+
+
+async def _disconnect() -> dict[str, Any]:
+    return {"type": "http.disconnect"}
+
+
+async def _read_request_body(receive: Receive, limit: int) -> tuple[bytes | None, bool]:
+    """Return ``(body, complete)``. ``body`` is None when ``limit`` is exceeded."""
+    chunks: list[bytes] = []
+    size = 0
+    while True:
+        message = await receive()
+        if message["type"] == "http.disconnect":
+            return b"".join(chunks), False
+        if message["type"] != "http.request":
+            continue
+        chunk = message.get("body", b"")
+        size += len(chunk)
+        if size > limit:
+            return None, False
+        chunks.append(chunk)
+        if not message.get("more_body", False):
+            return b"".join(chunks), True
 
 
 def _token_from_headers(headers: Any) -> str:
@@ -292,6 +399,8 @@ def create_app(
         return None
 
     tier2_verifier = tier2.Verifier()
+    # Inside the HTTP middleware (added next) so auth runs before the body is read.
+    app.add_middleware(Tier2BodyGuard, verifier=tier2_verifier)
 
     @app.middleware("http")
     async def boundary_and_observability(request: Request, call_next: Any) -> Any:
@@ -379,27 +488,9 @@ def create_app(
                 },
                 403,
             )
-        # Tier-2 proof, enforced once a signing key is configured. Until then the
-        # registered callers, which do not sign yet, keep working.
-        if (
-            response is None
-            and tier2.tier2_key()
-            and tier2.is_tier2(request.method, request.url.path)
-        ):
-            problem = tier2_verifier.problem(
-                tier2.tier2_key(), request.headers, request.method, request.url.path,
-                request.url.query, await request.body(),
-            )
-            if problem:
-                logger.warning(
-                    "Denied unsigned tier-2 request {} {} reason={} request_id={}",
-                    request.method, request.url.path, problem, request_id,
-                )
-                response = _json(
-                    {"error": "access_denied", "detail": "tier-2 signature required",
-                     "request_id": request_id},
-                    403,
-                )
+        # Tier-2 proof is Tier2BodyGuard, inside this middleware. It must not
+        # read the body here: BaseHTTPMiddleware on Starlette 0.36 does not
+        # replay those bytes to the route.
 
         if response is None:
             token = _request_id.set(request_id)

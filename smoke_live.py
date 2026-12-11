@@ -196,6 +196,64 @@ def run_checks(sample_dir: Path) -> None:
         status == 200 and count >= 1,
         f"status={status} count={count}",
     )
+    public_file = None
+    if payload and payload.get("files"):
+        public_file = payload["files"][0].get("file")
+    raw_marker = str(sample_dir)
+    check(
+        "public file record keeps the display label and drops the raw path",
+        isinstance(public_file, dict)
+        and isinstance(public_file.get("display_path"), str)
+        and public_file.get("display_path") != ""
+        and "path" not in public_file
+        and "parent_dir" not in public_file
+        and raw_marker not in json.dumps(public_file),
+        f"keys={sorted(public_file) if isinstance(public_file, dict) else None}",
+    )
+    rendered = ""
+    label_status = 1
+    if isinstance(public_file, dict):
+        label_run = subprocess.run(
+            [
+                "node",
+                "--input-type=commonjs",
+                "-e",
+                "const labels=require(process.argv[1]);"
+                "process.stdout.write(JSON.stringify(labels.fileIdentityCells(JSON.parse(process.argv[2]))));",
+                str(PROJECT_ROOT / "dashboard" / "static" / "file-labels.js"),
+                json.dumps(public_file),
+            ],
+            cwd=str(PROJECT_ROOT),
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        label_status = label_run.returncode
+        rendered = label_run.stdout
+    display = public_file.get("display_path") if isinstance(public_file, dict) else ""
+    check(
+        "files table renders the display label instead of undefined",
+        label_status == 0
+        and "undefined" not in rendered
+        and raw_marker not in rendered
+        and isinstance(display, str)
+        and display in rendered,
+        rendered[:180],
+    )
+    page_status, _, _, page = http("GET", "/")
+    labels_at = page.find("/static/file-labels.js")
+    dashboard_at = page.find("/static/dashboard.js")
+    check(
+        "dashboard page loads the file label script before the table",
+        page_status == 200 and labels_at != -1 and dashboard_at != -1 and labels_at < dashboard_at,
+        f"status={page_status}",
+    )
+    static_status, _, _, static_body = http("GET", "/static/file-labels.js")
+    check(
+        "file label script is served by the live dashboard",
+        static_status == 200 and "fileIdentityCells" in static_body and "globalThis.driveScanFileLabels" in static_body,
+        f"status={static_status}",
+    )
 
     status, _, payload, _ = http("GET", "/api/files?search=dup")
     check("GET /api/files?search=dup returns 200", status == 200, f"status={status}")

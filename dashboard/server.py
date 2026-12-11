@@ -25,6 +25,7 @@ from pydantic import ValidationError
 from starlette.requests import Request
 
 from config import LOG_DIR, PROJECT_ROOT, ScanConfig, validate_scan_path
+from dashboard import tier2
 from dashboard.api_models import (
     DatabasesQueryRequest,
     ErrorCode,
@@ -290,6 +291,8 @@ def create_app(
             return scans[0].id if scans else None
         return None
 
+    tier2_verifier = tier2.Verifier()
+
     @app.middleware("http")
     async def boundary_and_observability(request: Request, call_next: Any) -> Any:
         supplied_id = request.headers.get("x-request-id", "")
@@ -376,7 +379,29 @@ def create_app(
                 },
                 403,
             )
-        elif response is None:
+        # Tier-2 proof, enforced once a signing key is configured. Until then the
+        # registered callers, which do not sign yet, keep working.
+        if (
+            response is None
+            and tier2.tier2_key()
+            and tier2.is_tier2(request.method, request.url.path)
+        ):
+            problem = tier2_verifier.problem(
+                tier2.tier2_key(), request.headers, request.method, request.url.path,
+                request.url.query, await request.body(),
+            )
+            if problem:
+                logger.warning(
+                    "Denied unsigned tier-2 request {} {} reason={} request_id={}",
+                    request.method, request.url.path, problem, request_id,
+                )
+                response = _json(
+                    {"error": "access_denied", "detail": "tier-2 signature required",
+                     "request_id": request_id},
+                    403,
+                )
+
+        if response is None:
             token = _request_id.set(request_id)
             try:
                 if request.method in {"GET", "HEAD"} or request.url.path == "/api/databases":

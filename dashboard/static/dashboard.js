@@ -317,9 +317,10 @@ async function loadFiles() {
     tbody.innerHTML = data.files.map(item => {
         const f = item.file;
         const s = item.score;
+        const identity = driveScanFileLabels.fileIdentityCells(f);
         return `<tr onclick="showFileDetail(${f.id})">
-            <td title="${f.path}">${f.filename}</td>
-            <td title="${f.path}">${f.parent_dir ? f.parent_dir.split('\\').slice(-2).join('\\') : ''}</td>
+            ${identity.name_html}
+            ${identity.location_html}
             <td>${humanSize(f.size_bytes)}</td>
             <td>${s ? s.primary_domain || '-' : '-'}</td>
             <td>${s ? scoreBadge(s.quality_score) : '-'}</td>
@@ -346,8 +347,9 @@ async function showFileDetail(fileId) {
     const s = data.score;
     const modal = document.getElementById('file-detail-modal');
     const content = document.getElementById('file-detail-content');
+    const identity = driveScanFileLabels.fileIdentityCells(f);
 
-    let html = `<h3>${f.filename}</h3><p style="color:var(--text-secondary);font-size:12px">${f.path}</p>`;
+    let html = identity.detail_html;
 
     if (s) {
         html += `<div class="stats-grid" style="margin-top:16px">

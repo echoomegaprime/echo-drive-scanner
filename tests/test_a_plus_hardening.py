@@ -200,7 +200,7 @@ def test_proposal_api_redacts_source_paths_and_has_no_queue_side_effect(tmp_path
 def test_proposal_redacts_unlisted_posix_paths_from_prose():
     proposal = public_proposal(
         {
-            "summary": "Found /usr/local/bin/scanner and /home/operator/private/key.pem",
+            "summary": "Found /usr/local/bin/scanner, /sbin/init, and /home/operator/private/key.pem",
             "rationale": 'Database at "/var/lib/scanner/private.db" and /proc/self/environ need review',
             "source_files": [],
         }
@@ -208,10 +208,11 @@ def test_proposal_redacts_unlisted_posix_paths_from_prose():
 
     rendered = json.dumps(proposal)
     assert "/usr/local/bin/scanner" not in rendered
+    assert "/sbin/init" not in rendered
     assert "/home/operator/private/key.pem" not in rendered
     assert "/var/lib/scanner/private.db" not in rendered
     assert "/proc/self/environ" not in rendered
-    assert rendered.count("[path:") == 4
+    assert rendered.count("[path:") == 5
 
 
 def test_server_source_contains_no_sovereign_queue_dispatch():

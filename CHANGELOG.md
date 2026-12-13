@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Require Starlette 1.3.1 or newer so dependency audits cannot resolve to the
+  vulnerable 0.x line.
+
 - Keep pytest warning-strict while tolerating two exact upstream FastAPI dependency
   deprecations during test collection.
 

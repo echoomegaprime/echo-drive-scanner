@@ -3,6 +3,9 @@
 # Core
 aiohttp>=3.9.0
 fastapi>=0.110.0
+# Starlette 1.0's TestClient requires the unrelated ``httpx2`` package; this
+# service uses the supported ``httpx`` dependency below.
+starlette<1.0
 uvicorn>=0.27.0
 pydantic>=2.6.0
 loguru>=0.7.0

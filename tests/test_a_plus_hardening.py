@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dashboard.api_models import ScanStartRequest
+from dashboard.security import public_proposal
 from dashboard.server import create_app
 from intelligence.function_library import extract_python_functions
 from storage.db import IntelligenceDB
@@ -194,6 +195,21 @@ def test_proposal_api_redacts_source_paths_and_has_no_queue_side_effect(tmp_path
     assert response.json()["queue_supported"] is False
     assert rejected.status_code == 400
     assert rejected.json()["error"] == "unknown_query_parameter"
+
+
+def test_proposal_redacts_unlisted_posix_paths_from_prose():
+    proposal = public_proposal(
+        {
+            "summary": "Found /home/operator/private/key.pem",
+            "rationale": 'Database at "/var/lib/scanner/private.db" needs review',
+            "source_files": [],
+        }
+    )
+
+    rendered = json.dumps(proposal)
+    assert "/home/operator/private/key.pem" not in rendered
+    assert "/var/lib/scanner/private.db" not in rendered
+    assert rendered.count("[path:") == 2
 
 
 def test_server_source_contains_no_sovereign_queue_dispatch():

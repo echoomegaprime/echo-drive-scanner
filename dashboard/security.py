@@ -127,6 +127,13 @@ def public_source_paths(paths: Iterable[str]) -> list[dict[str, Any]]:
 
 _QUOTED_WINDOWS_PATH = re.compile(r"(?i)(?P<quote>['\"])(?P<path>[A-Z]:\\[^'\"\r\n]+)(?P=quote)")
 _UNQUOTED_WINDOWS_PATH = re.compile(r"(?i)\b[A-Z]:\\(?:[^\\\s]+\\)*[^\\\s,;:)]+")
+_POSIX_FILESYSTEM_ROOTS = r"(?:home|Users|tmp|var|etc|opt|srv|mnt|media|Volumes|root|run|private)"
+_QUOTED_POSIX_PATH = re.compile(
+    rf"(?P<quote>['\"])(?P<path>/{_POSIX_FILESYSTEM_ROOTS}(?:/[^/'\"\r\n]+)+)(?P=quote)"
+)
+_UNQUOTED_POSIX_PATH = re.compile(
+    rf"(?<![\w:])/{_POSIX_FILESYSTEM_ROOTS}(?:/[^/\s,;:)'\"\]]+)+"
+)
 
 
 def _redact_absolute_paths(text: str) -> str:
@@ -141,7 +148,9 @@ def _redact_absolute_paths(text: str) -> str:
         return f"[path:{path_fingerprint(raw_path)}]"
 
     text = _QUOTED_WINDOWS_PATH.sub(replace_quoted, text)
-    return _UNQUOTED_WINDOWS_PATH.sub(replace_unquoted, text)
+    text = _UNQUOTED_WINDOWS_PATH.sub(replace_unquoted, text)
+    text = _QUOTED_POSIX_PATH.sub(replace_quoted, text)
+    return _UNQUOTED_POSIX_PATH.sub(replace_unquoted, text)
 
 
 def _redact_known_paths(value: Any, replacements: dict[str, str]) -> Any:

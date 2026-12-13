@@ -128,7 +128,7 @@ def public_source_paths(paths: Iterable[str]) -> list[dict[str, Any]]:
 _QUOTED_WINDOWS_PATH = re.compile(r"(?i)(?P<quote>['\"])(?P<path>[A-Z]:\\[^'\"\r\n]+)(?P=quote)")
 _UNQUOTED_WINDOWS_PATH = re.compile(r"(?i)\b[A-Z]:\\(?:[^\\\s]+\\)*[^\\\s,;:)]+")
 _POSIX_FILESYSTEM_ROOTS = (
-    r"(?:bin|boot|dev|etc|home|lib|lib64|media|mnt|opt|private|proc|root|run|srv|sys|tmp|"
+    r"(?:bin|boot|dev|etc|home|lib|lib64|media|mnt|opt|private|proc|root|run|sbin|srv|sys|tmp|"
     r"usr|var|Volumes|Users)"
 )
 _QUOTED_POSIX_PATH = re.compile(

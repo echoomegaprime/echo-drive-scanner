@@ -50,7 +50,7 @@ except ImportError:
 
 # Optional dependencies for rich content extraction
 try:
-    import pymupdf as fitz  # type: ignore[import-untyped]
+    import pymupdf as fitz
 
     HAS_FITZ = True
 except ImportError:

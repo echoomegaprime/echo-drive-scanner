@@ -701,9 +701,7 @@ def create_app(
         active = [scan_id for scan_id, task in active_tasks.items() if not task.done()]
         latest_status = latest.status if latest else "none"
         status = "degraded" if latest_status in {"failed", "degraded"} else "healthy"
-        latest_public = (
-            latest.model_dump(exclude={"drives", "config"}) if latest else None
-        )
+        latest_public = latest.model_dump(exclude={"drives", "config"}) if latest else None
         return _json(
             {
                 "status": status,

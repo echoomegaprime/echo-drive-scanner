@@ -29,11 +29,9 @@ Checks:
      check here is the only guard that would catch it disappearing again).
   4. `requirements-dev.txt` has not regressed back to the `httpx2` typo that
      doesn't satisfy the `httpx` import at all.
-  5. `pyproject.toml`'s pytest `filterwarnings` ignore rule still targets the
-     real module path (`starlette.exceptions.StarletteDeprecationWarning`),
-     not the stale `starlette.testclient.*` path that silently never
-     matched and turned a benign, already-anticipated deprecation warning
-     into a hard test failure.
+  5. `pyproject.toml`'s pytest `filterwarnings` ignore rule uses the stable
+     built-in `DeprecationWarning` category. Starlette 1.0 removed its custom
+     warning class, so importing that category makes pytest abort at startup.
   6. No hardcoded secret-shaped literals in the acquired source.
 """
 
@@ -117,12 +115,11 @@ def check_no_httpx2_typo() -> None:
 
 def check_warning_filter_path() -> None:
     text = Path("pyproject.toml").read_text(encoding="utf-8")
-    if "starlette.exceptions.StarletteDeprecationWarning" not in text:
+    if "builtins.DeprecationWarning" not in text:
         _fail(
-            "pyproject.toml's filterwarnings no longer targets "
-            "starlette.exceptions.StarletteDeprecationWarning -- this is the stale-path "
-            "regression fixed in this consolidation pass (the class does not live in "
-            "starlette.testclient in the version this repo depends on)"
+            "pyproject.toml's filterwarnings must use builtins.DeprecationWarning -- "
+            "Starlette 1.0 removed StarletteDeprecationWarning, and pytest aborts while "
+            "resolving a category that is not present"
         )
 
 

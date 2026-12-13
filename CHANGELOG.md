@@ -3,6 +3,9 @@
 ## Unreleased -- consolidation pass (2026-08-11)
 
 ### Fixed
+- **Starlette 1.0 pytest startup compatibility**: the supported unbounded Starlette
+  dependency no longer defines `StarletteDeprecationWarning`. Use the stable built-in
+  warning category while retaining the message-specific filter.
 - **Missing production dependency**: `httpx` (needed by three real modules totalling
   1823 lines: `intelligence/assimilator.py`, `ekm_generator.py`, `error_hunter.py`)
   was never listed in `requirements.txt`; `requirements-dev.txt` instead pinned the

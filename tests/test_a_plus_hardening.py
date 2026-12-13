@@ -6,7 +6,7 @@ import asyncio
 import json
 import sqlite3
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 from fastapi.testclient import TestClient
@@ -124,6 +124,8 @@ def test_health_reports_exact_scan_count_not_limit_count(tmp_path):
     assert payload["total_scans"] == 3
     assert payload["database"] == "health.db"
     assert str(tmp_path) not in json.dumps(payload)
+    assert "drives" not in payload["latest_scan"]
+    assert "config" not in payload["latest_scan"]
 
 
 def test_file_api_redacts_paths_and_content_samples(tmp_path):
@@ -185,7 +187,7 @@ def test_proposal_api_redacts_source_paths_and_has_no_queue_side_effect(tmp_path
         rejected = client.get(f"/api/proposals?scan_id={scan_id}&queue=true")
     assert response.status_code == 200
     assert raw_path not in response.text
-    assert str(Path(raw_path).parent) not in response.text
+    assert str(PureWindowsPath(raw_path).parent) not in response.text
     proposal = response.json()["proposals"][0]
     assert "source_files" not in proposal
     assert proposal["source_evidence"][0]["path_id"]

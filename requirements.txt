@@ -3,13 +3,15 @@
 # Core
 aiohttp>=3.9.0
 fastapi>=0.110.0
-# Starlette 1.0's TestClient requires the unrelated ``httpx2`` package; this
-# service uses the supported ``httpx`` dependency below.
-starlette<1.0
+# Older Starlette releases are affected by multiple request-handling advisories.
+# FastAPI's current supported range includes the fixed 1.x line.
+starlette>=1.3.1
 uvicorn>=0.27.0
 pydantic>=2.6.0
 loguru>=0.7.0
 httpx>=0.27.0
+# Starlette 1.x uses the separately named next-generation TestClient transport.
+httpx2>=0.1.0
 
 # File Analysis
 python-magic-bin>=0.4.14; sys_platform == 'win32'

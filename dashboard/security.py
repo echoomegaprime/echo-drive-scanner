@@ -7,7 +7,7 @@ import hmac
 import os
 import re
 from collections.abc import Iterable
-from pathlib import Path
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any
 
 from config import PROTECTED_PATHS
@@ -62,16 +62,23 @@ def _protected_names() -> set[str]:
     for entry in PROTECTED_PATHS:
         value = entry.strip().rstrip("\\/")
         if value and not value.startswith("__"):
-            names.add(Path(value).name.casefold())
+            names.add(_portable_path(value).name.casefold())
     names.update({"personal", "private", "secrets", "credentials", "vault"})
     return names
+
+
+def _portable_path(path: str) -> PurePosixPath | PureWindowsPath:
+    """Parse either path syntax independently of the server host platform."""
+    if "\\" in path or re.match(r"^[A-Za-z]:", path):
+        return PureWindowsPath(path)
+    return PurePosixPath(path)
 
 
 def redact_path(path: str) -> dict[str, Any]:
     """Return an opaque path identity and a non-sensitive display label."""
     raw = str(path or "")
-    normalized = os.path.normpath(raw) if raw else ""
-    parts = [part for part in Path(normalized).parts if part not in ("\\", "/")]
+    parsed = _portable_path(raw)
+    parts = [part for part in parsed.parts if part not in ("\\", "/", parsed.anchor)]
     protected_names = _protected_names()
     protected = any(part.casefold() in protected_names for part in parts)
     leaf = parts[-1] if parts else "unknown"
@@ -82,7 +89,7 @@ def redact_path(path: str) -> dict[str, Any]:
         display = f"…/{parent}/{leaf}"
     else:
         display = leaf
-    drive = Path(normalized).drive or (parts[0] if parts else "")
+    drive = parsed.drive or (parts[0] if parts else "")
     return {
         "path_id": path_fingerprint(raw),
         "display_path": display,

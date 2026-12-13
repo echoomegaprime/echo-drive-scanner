@@ -701,13 +701,14 @@ def create_app(
         active = [scan_id for scan_id, task in active_tasks.items() if not task.done()]
         latest_status = latest.status if latest else "none"
         status = "degraded" if latest_status in {"failed", "degraded"} else "healthy"
+        latest_public = latest.model_dump(exclude={"drives", "config"}) if latest else None
         return _json(
             {
                 "status": status,
                 "version": "2.2.0",
                 "database": db.db_path.name,
                 "total_scans": total_scans,
-                "latest_scan": latest.model_dump() if latest else None,
+                "latest_scan": latest_public,
                 "active_scan_ids": active,
                 "subsystems": {
                     "api": "healthy",

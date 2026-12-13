@@ -149,6 +149,8 @@ def main() -> int:
         results.append(result)
         print(f"       {'PASS' if result['passed'] else 'FAIL'}")
         if not result["passed"]:
+            log_path = ROOT / str(result["log"])
+            print(log_path.read_text(encoding="utf-8", errors="replace"))
             break
 
     report = {

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Keep pytest warning-strict while tolerating two exact upstream FastAPI dependency
+  deprecations during test collection.
+
 ## Unreleased -- consolidation pass (2026-08-11)
 
 ### Fixed

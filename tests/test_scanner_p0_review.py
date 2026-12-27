@@ -30,8 +30,18 @@ def test_auth_alias_is_scrubbed_before_storage(key):
     assert "fixture-value" not in scrub_config(key, "fixture-value")
 
 
-def test_basic_header_value_is_scrubbed():
-    assert "fixture-value" not in scrub_source("Authorization: Basic fixture-value")
+@pytest.mark.parametrize("text", [
+    "Authorization: Basic fixture-value",
+    'curl -H "Authorization: Basic fixture-value" https://example.invalid',
+    '{"Authorization": "Basic fixture-value"}',
+    "headers = {'Authorization': 'Basic fixture-value'}",
+])
+def test_basic_header_value_is_scrubbed(text):
+    assert "fixture-value" not in scrub_source(text)
+
+
+def test_basic_prose_is_not_redacted():
+    assert scrub_source("Basic usage: run the tool") == "Basic usage: run the tool"
 
 
 def test_error_analysis_cannot_send_source_paths(monkeypatch):

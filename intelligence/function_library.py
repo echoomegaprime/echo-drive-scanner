@@ -244,7 +244,9 @@ _ASSIGNED_LITERAL = re.compile(
 )
 _VALUE_PATTERNS = [re.compile(pattern) for pattern, label in SECRET_PATTERNS
                    if label not in {"api_key_generic", "password", "secret"}]
-_AUTH_VALUE = re.compile(r"(?i)(\bBearer\s+|\bAuthorization\s*:\s*Basic\s+)[\w./+=~-]+")
+_AUTH_VALUE = re.compile(
+    r"""(?i)(\bBearer\s+|\bAuthorization["']?\s*:\s*["']?Basic\s+)[\w./+=~-]+"""
+)
 _URI_PASSWORD = re.compile(r"(://[^/\s:@]+:)[^/\s@]+(@)")
 _LEGACY_PREVIEW = re.compile(r".{2}….{2} \(len~(<16|16-31|32-63|64\+)\)")
 

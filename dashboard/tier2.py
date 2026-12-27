@@ -32,18 +32,9 @@ _TIER2_ROUTES = (
 
 
 def tier2_key() -> bytes:
-    """The key to sign with, or empty when it is unset or too short to use.
-
-    An empty result is not a reason to skip the check. ``tier2_required`` is
-    that decision: a short configured key must fail closed.
-    """
+    """Return usable key bytes. Missing and invalid configuration must both deny access."""
     key = os.environ.get("DRIVESCAN_TIER2_HMAC_KEY", "").strip().encode()
     return key if len(key) >= MIN_KEY_BYTES else b""
-
-
-def tier2_required() -> bool:
-    """True when a signing key is set, including one too short to sign with."""
-    return bool(os.environ.get("DRIVESCAN_TIER2_HMAC_KEY", "").strip())
 
 
 def is_tier2(method: str, path: str) -> bool:
@@ -86,12 +77,12 @@ class Verifier:
         query: str, body: bytes, *, now: float | None = None,
     ) -> str | None:
         """None when the request is proven, otherwise a short reason for the log."""
-        if not key:
+        if len(key) < MIN_KEY_BYTES:
             return "no_signing_key"
         timestamp = headers.get(TIMESTAMP_HEADER, "")
         nonce = headers.get(NONCE_HEADER, "")
         supplied = headers.get(SIGNATURE_HEADER, "")
-        if not (timestamp.isascii() and timestamp.isdigit() and _NONCE.fullmatch(nonce) and supplied):
+        if not (len(timestamp) <= 12 and timestamp.isascii() and timestamp.isdigit() and _NONCE.fullmatch(nonce) and supplied):
             return "missing_or_malformed"
         current = time.time() if now is None else now
         if abs(current - int(timestamp)) > MAX_SKEW_SECONDS:
@@ -101,7 +92,7 @@ class Verifier:
             return "bad_signature"
         # Only a genuine request may use up a nonce, so strangers cannot fill the table.
         with self._lock:
-            self._seen = {n: expiry for n, expiry in self._seen.items() if expiry > current}
+            self._seen = {n: expiry for n, expiry in self._seen.items() if expiry >= current}
             if nonce in self._seen:
                 return "replayed"
             if len(self._seen) >= self._max_nonces:

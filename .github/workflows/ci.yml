@@ -25,3 +25,14 @@ jobs:
         run: pip install -r requirements-dev.txt
       - name: Run the full quality gate
         run: python quality_gate.py
+      - name: Report quality gate errors
+        if: failure()
+        shell: pwsh
+        run: |
+          $report = Get-Content artifacts/quality/quality-gate-report.json -Raw | ConvertFrom-Json
+          foreach ($gate in $report.gates) {
+            if ($gate.passed -or $gate.name -notin @('lint', 'full_types', 'critical_coverage', 'production_core_coverage', 'tests', 'sdk_registry_contract', 'live_smoke')) { continue }
+            Get-Content "artifacts/quality/$($gate.name).log" | Where-Object {
+              $_ -match '^([a-zA-Z_./0-9-]+\.py:\d+|FAILED tests/|ERROR tests/|TOTAL |FAIL |\[FAIL\]|[A-Z]+[0-9]{3} )'
+            } | Select-Object -First 45
+          }

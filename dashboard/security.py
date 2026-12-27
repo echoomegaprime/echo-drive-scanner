@@ -6,8 +6,8 @@ import hashlib
 import hmac
 import ntpath
 import os
-import secrets
 import re
+import secrets
 from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import PureWindowsPath

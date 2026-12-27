@@ -9,7 +9,6 @@ findings — the raw ``file_path`` must never leave the service.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient

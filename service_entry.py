@@ -14,7 +14,6 @@ from pathlib import Path
 
 import uvicorn
 
-
 ROOT = Path(__file__).resolve().parent
 LOG_DIR = ROOT / "logs"
 

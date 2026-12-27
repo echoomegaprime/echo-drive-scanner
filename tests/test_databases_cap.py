@@ -18,12 +18,12 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
 from dashboard.security import public_connection_record, public_database_record
 from dashboard.server import create_app
 from intelligence import database_discovery as dd
 from storage.db import IntelligenceDB
+from tests.tier2_client import SignedTestClient as TestClient
 
 
 def _client(app) -> TestClient:

@@ -106,4 +106,7 @@ def test_secrets_contract_requires_tier_two_and_has_no_unsigned_route(tmp_path):
         assert not validator.is_valid({"findings": [{**row, extra: "demo"}]})
     assert "echo.drivescan.secrets" not in render_migration(manifest)
     client = TestClient(create_app(tmp_path / "dashboard.db"))
-    assert client.post(cap["path"], json={"scan_id": 1}).status_code == 404
+    assert client.post(cap["path"], json={"scan_id": 1}).status_code == 403
+    from tests.tier2_client import SignedTestClient
+    with SignedTestClient(client.app) as signed:
+        assert signed.post(cap["path"], json={"scan_id": 1}).status_code == 404

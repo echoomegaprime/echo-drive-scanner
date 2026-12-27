@@ -16,8 +16,9 @@ import time
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
+
+from tests.tier2_client import SignedTestClient as TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

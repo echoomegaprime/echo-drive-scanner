@@ -25,6 +25,7 @@ import urllib.request
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent
+SMOKE_KEY = "scanner-staging-fixture-only-synthetic"
 
 
 def _pick_staging_port(preferred: int = 8399) -> int:
@@ -75,6 +76,9 @@ def http(method: str, path: str, body: dict | None = None, timeout: int = 15):
     if body is not None:
         data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
+    if path == "/api/recommendations/1/execute":
+        from dashboard import tier2
+        headers.update(tier2.sign(SMOKE_KEY.encode(), method, path, body=data or b""))
     req = urllib.request.Request(BASE_URL + path, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -283,7 +287,7 @@ def main() -> int:
                 "warning",
             ],
             cwd=str(PROJECT_ROOT),
-            env={**os.environ, "DRIVESCAN_DB_PATH": str(db_path)},
+            env={**os.environ, "DRIVESCAN_DB_PATH": str(db_path), "DRIVESCAN_TIER2_HMAC_KEY": SMOKE_KEY},
         )
         if not wait_for_health(proc):
             check(

@@ -9,7 +9,6 @@ import time
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
 from dashboard.api_models import ScanStartRequest
 from dashboard.server import create_app
@@ -21,6 +20,7 @@ from storage.models import (
     FileRecord,
     IntelligenceScore,
 )
+from tests.tier2_client import SignedTestClient as TestClient
 
 
 def seed_scan(

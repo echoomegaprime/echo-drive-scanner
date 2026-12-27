@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import json
 import random
+import re
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
-from fastapi.testclient import TestClient
 
 from dashboard.security import public_response
 from dashboard.server import create_app
@@ -25,6 +26,7 @@ from storage.models import (
     IntelligenceScore,
     Recommendation,
 )
+from tests.tier2_client import SignedTestClient as TestClient
 
 ROOT = Path(__file__).resolve().parents[1]
 CAPABILITIES = json.loads(
@@ -197,6 +199,10 @@ def boundary(tmp_path_factory: pytest.TempPathFactory):
 
 def test_every_capability_has_a_boundary_case() -> None:
     assert set(CAPABILITIES) == set(CASES) | UNSERVED
+    from dashboard import tier2
+    for cap in CAPABILITIES.values():
+        if cap.get("danger_tier") == 2:
+            assert tier2.is_tier2(cap["method"], cap["path"])
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
@@ -206,8 +212,8 @@ def test_no_unredacted_path_crosses_capability(boundary, name: str) -> None:
     body, expected = CASES[name]
     url = contract["path"].replace("{scan_id}", str(scan_id))
     response = client.request(contract["method"], url, json=body)
-    assert response.status_code == expected, response.text
-    assert MARKER not in response.text.lower()
+    assert response.status_code == expected
+    assert_public_payload(response.json())
     if name in POPULATED:
         assert response.json()[POPULATED[name]], f"{name} returned an empty inventory"
     if name == "echo.drivescan.databases":
@@ -219,7 +225,8 @@ def test_unserved_capability_is_really_unserved(boundary, name: str) -> None:
     client, scan_id = boundary
     contract = CAPABILITIES[name]
     response = client.request(contract["method"], contract["path"], json={"scan_id": scan_id})
-    assert response.status_code in (404, 405), response.text
+    assert response.status_code in (404, 405)
+    assert_public_payload(response.json())
 
 
 def _schema_property_names(node) -> set[str]:
@@ -262,3 +269,37 @@ def test_final_projection_scrubs_random_payloads() -> None:
         payload = _random_payload(rng)
         projected = json.dumps(public_response(payload)).lower()
         assert MARKER not in projected, f"{payload!r} -> {projected}"
+
+# Inspect the decoded response independently of the scanner's redactor. Do not
+# include response text or the offending value in CI diagnostics.
+_ABSOLUTE = re.compile(
+    r"(?i)(?:\b[a-z]:[\\/]|(?:\\\\|(?<!:)//)[^\\/\s]+[\\/]|"
+    r"(?<![\w/…\]])/(?!/)[^\s/]+(?:/[^\s/]*)+|(?:file|sqlite):/)"
+)
+
+
+def assert_public_payload(node, field=None):
+    if isinstance(node, dict):
+        for key, child in node.items():
+            assert_public_payload(key)
+            assert_public_payload(child, key)
+    elif isinstance(node, list):
+        for item in node:
+            assert_public_payload(item)
+    elif isinstance(node, str):
+        if field in ("status_url", "stages_url") and re.fullmatch(r"/api/scans/[0-9]+/(status|stages)", node):
+            return
+        if MARKER in node.casefold() or _ABSOLUTE.search(unquote(node)):
+            pytest.fail("unredacted path crossed capability boundary", pytrace=False)
+
+
+@pytest.mark.parametrize("value", [
+    "failure in /var/tmp/independent/sample.txt",
+    r"R:\other folder\example.txt", r"\\test-host\share\file.txt",
+    "file:///usr/local/synthetic/data.txt", "%2Fopt%2Fdemo%2Fdoc.txt",
+])
+def test_boundary_alarm_rejects_unrelated_paths(value):
+    with pytest.raises(pytest.fail.Exception, match="unredacted path"):
+        assert_public_payload({"result": [{"nested": value}]})
+    with pytest.raises(pytest.fail.Exception, match="unredacted path"):
+        assert_public_payload({"result": [{value: "innocent"}]})

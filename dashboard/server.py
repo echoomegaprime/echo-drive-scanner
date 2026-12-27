@@ -107,7 +107,7 @@ class Tier2BodyGuard:
     0.36 (the floor ``fastapi>=0.110`` allows): the route sees an empty body and
     applies ``DatabasesQueryRequest`` defaults the signature never covered.
     This guard sits inside that middleware, reads the ASGI stream once, and
-    replays the verified body. A key that is set but shorter than 32 bytes is
+    replays the verified body. A missing key or one shorter than 32 bytes is
     refused before the stream is read.
     """
 
@@ -121,13 +121,13 @@ class Tier2BodyGuard:
             return
         method = scope.get("method", "")
         path = scope.get("path", "")
-        if not tier2.tier2_required() or not tier2.is_tier2(method, path):
+        if not tier2.is_tier2(method, path):
             await self.app(scope, receive, send)
             return
         request_id = str((scope.get("state") or {}).get("request_id") or "")
         key = tier2.tier2_key()
         if not key:
-            self._deny(method, path, "key_too_short", request_id)
+            self._deny(method, path, "missing_or_short_key", request_id)
             await self._deny_response(scope, send, request_id)
             return
         body, complete = await _read_request_body(receive, max_request_bytes())
@@ -168,8 +168,8 @@ class Tier2BodyGuard:
 
     def _deny(self, method: str, path: str, reason: str, request_id: str) -> None:
         logger.warning(
-            "Denied unsigned tier-2 request {} {} reason={} request_id={}",
-            method, path, reason, request_id,
+            "Tier 2 refused method={} reason={} request_id={}",
+            method, reason, request_id,
         )
 
     async def _deny_response(self, scope: Scope, send: Send, request_id: str) -> None:

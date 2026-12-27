@@ -58,12 +58,10 @@ def test_short_keys_are_not_used(monkeypatch):
     monkeypatch.setenv("DRIVESCAN_TIER2_HMAC_KEY", "short")
     assert tier2.tier2_key() == b""
     # Set is not the same as absent: the route must stay closed.
-    assert tier2.tier2_required() is True
 
 
-def test_blank_key_is_not_required(monkeypatch):
+def test_blank_key_is_unusable(monkeypatch):
     monkeypatch.setenv("DRIVESCAN_TIER2_HMAC_KEY", "   ")
-    assert tier2.tier2_required() is False
     assert tier2.tier2_key() == b""
 
 
@@ -218,7 +216,7 @@ def test_scanner_itself_requires_the_signature_once_a_key_is_set(tmp_path, confi
     assert client.post("/api/databases", content=body, headers=signed).status_code == 403
 
     monkeypatch.delenv("DRIVESCAN_TIER2_HMAC_KEY")
-    assert client.post("/api/databases", content=body, headers=headers).status_code == 200
+    assert client.post("/api/databases", content=body, headers=headers).status_code == 403
 
 
 def _free_port() -> int:

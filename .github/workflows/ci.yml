@@ -31,8 +31,8 @@ jobs:
         run: |
           $report = Get-Content artifacts/quality/quality-gate-report.json -Raw | ConvertFrom-Json
           foreach ($gate in $report.gates) {
-            if ($gate.passed -or $gate.name -notin @('lint', 'full_types', 'critical_coverage', 'production_core_coverage', 'tests', 'sdk_registry_contract', 'live_smoke')) { continue }
+            if ($gate.passed -or $gate.name -notin @('lint', 'full_types', 'critical_coverage', 'production_core_coverage', 'tests', 'sdk_registry_contract', 'live_smoke', 'dependency_audit')) { continue }
             Get-Content "artifacts/quality/$($gate.name).log" | Where-Object {
-              $_ -match '^([a-zA-Z_./0-9\\:-]+\.py:\d+|FAILED tests/|ERROR tests/|TOTAL |FAIL |\[FAIL\]|[A-Z]+[0-9]{3} )'
+              $_ -match '^([a-zA-Z_./0-9\\:-]+\.py:\d+|FAILED tests/|ERROR tests/|TOTAL |FAIL |\[FAIL\]|[A-Z]+[0-9]{3} |Found [0-9]+ known vulnerabilit|[A-Za-z0-9_.-]+\s+[0-9.]+\s+(?:GHSA-|PYSEC-|CVE-))'
             } | Select-Object -First 45
           }

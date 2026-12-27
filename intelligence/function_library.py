@@ -24,7 +24,7 @@ SUPPORTED_LANGUAGES = {
 }
 
 SECRET_PATTERNS = [
-    (r"sk-(?!ant-)[a-zA-Z0-9_-]{12,}", "openai_key"),
+    (r"(?:sk-(?!ant-)[a-zA-Z0-9_-]{32,}|(?<![A-Za-z0-9])sk-(?!ant-)[a-zA-Z0-9_-]{12,})", "openai_key"),
     (r"sk-ant-[a-zA-Z0-9\-_]{32,}", "anthropic_key"),
     (r"AIza[0-9A-Za-z\-_]{35}", "google_key"),
     (r"(?:gh[pousr]_|github_pat_)[a-zA-Z0-9_]{12,}", "github_token"),
@@ -234,9 +234,9 @@ def _length_bucket(value: str) -> str:
 LENGTH_BUCKETS = {"<16", "16-31", "32-63", "64+", "unknown"}
 SECRET_PROVIDERS = {label for _, label in SECRET_PATTERNS}
 _SENSITIVE_KEY = r"(?:api[_-]?key|password|passwd|secret|token|private[_-]?key|access[_-]?key)"
-_CONFIG_KEY = re.compile(rf"(?:^|[_-]){_SENSITIVE_KEY}(?:$|[_-])", re.I)
+_CONFIG_KEY = re.compile(rf"(?:^|[_-])(?:{_SENSITIVE_KEY}|auth|pwd)(?:$|[_-])", re.I)
 _ASSIGNED_LITERAL = re.compile(
-    rf"""(?ix)(?P<prefix>\b[\w-]*{_SENSITIVE_KEY}[\w-]*["']?\s*[=:]\s*)"""
+    rf"""(?ix)(?P<prefix>\b(?:[\w-]*{_SENSITIVE_KEY}[\w-]*|auth|pwd)["']?\s*[=:]\s*)"""
     r"""(?:[rbuf]{0,2}(?P<triple>["]{3}|[']{3})[\s\S]*?(?:(?P=triple)|\Z)"""
     r"""|[rbuf]{0,2}"(?:\\.|[^"\\\n])*(?:"|$)|[rbuf]{0,2}'(?:\\.|[^'\\\n])*(?:'|$)"""
     r"""|\[redacted\]|[^\s,;}\]]+)""",
@@ -244,7 +244,7 @@ _ASSIGNED_LITERAL = re.compile(
 )
 _VALUE_PATTERNS = [re.compile(pattern) for pattern, label in SECRET_PATTERNS
                    if label not in {"api_key_generic", "password", "secret"}]
-_AUTH_VALUE = re.compile(r"(?i)(\bBearer\s+)[\w./+=~-]+")
+_AUTH_VALUE = re.compile(r"(?i)(\bBearer\s+|\bAuthorization\s*:\s*Basic\s+)[\w./+=~-]+")
 _URI_PASSWORD = re.compile(r"(://[^/\s:@]+:)[^/\s@]+(@)")
 _LEGACY_PREVIEW = re.compile(r".{2}….{2} \(len~(<16|16-31|32-63|64\+)\)")
 

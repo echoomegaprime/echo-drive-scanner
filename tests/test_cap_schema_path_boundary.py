@@ -273,7 +273,7 @@ def test_final_projection_scrubs_random_payloads() -> None:
 # Inspect the decoded response independently of the scanner's redactor. Do not
 # include response text or the offending value in CI diagnostics.
 _ABSOLUTE = re.compile(
-    r"(?i)(?:\b[a-z]:[\\/]|(?:\\\\|(?<!:)//)[^\\/\s]+[\\/]|"
+    r"(?i)(?:[a-z]:[\\/]|\\(?=[^\s\\]+\\)|(?:\\\\|(?<!:)//)[^\\/\s]+[\\/]|"
     r"(?<![\w/…\]])/(?!/)[^\s/]+(?:/[^\s/]*)+|(?:file|sqlite):/)"
 )
 

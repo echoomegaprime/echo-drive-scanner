@@ -316,7 +316,7 @@ def public_source_paths(paths: Iterable[str]) -> list[dict[str, Any]]:
 # A path in free-form prose can contain whitespace or punctuation. Redact the
 # whole field when its extent is ambiguous, including dictionary keys from JSON.
 _PATH_IN_TEXT = re.compile(
-    r"(?i)(?:(?:file|sqlite):/|(?<!\w)[a-z]:[\\/]|\\\\|(?<![:/\w])//(?=[^/])|(?<![\w/…\]])/(?!/)[^\s/])"
+    r"(?i)(?:(?:file|sqlite):/|[a-z]:[\\/]|\\\\|\\(?=[^\s\\]+\\)|(?<![:/\w])//(?=[^/])|(?<![\w/…\]])/(?!/)[^\s/])"
 )
 
 

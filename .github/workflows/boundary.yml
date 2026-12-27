@@ -34,5 +34,6 @@ jobs:
           tests/test_egress_path_redaction.py
           tests/test_stored_secret_boundary.py
           tests/test_broker_boundary.py
+          tests/test_scanner_p0_review.py
       - name: Run full scanner suite
         run: python -m pytest -q -p no:cacheprovider --tb=short

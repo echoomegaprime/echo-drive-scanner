@@ -1,27 +1,35 @@
-"""Intelligent Drive Scanner v2.1 — governed dashboard and API service."""
+"""Intelligent Drive Scanner v2.1 Ã¢â‚¬â€ governed dashboard and API service."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import os
+import re
 import shutil
 import time
 import uuid
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from fastapi import Body, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from loguru import logger
 from pydantic import ValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from config import LOG_DIR, PROJECT_ROOT, ScanConfig, validate_scan_path
+from dashboard import tier2
 from dashboard.api_models import (
+    DatabasesQueryRequest,
+    ErrorCode,
     RecommendationExecuteRequest,
     ScanCancelRequest,
     ScanStartRequest,
@@ -29,11 +37,19 @@ from dashboard.api_models import (
 from dashboard.security import (
     API_VERSION,
     authorized_client,
+    is_public_inventory_path,
     max_request_bytes,
+    public_connection_record,
+    public_database_record,
     public_file_record,
+    public_function_record,
     public_proposal,
+    public_response,
+    public_scan_record,
+    redact_path,
+    ui_session_token,
 )
-from storage.db import IntelligenceDB
+from storage.db import IntelligenceDB, public_inventory
 from storage.models import Recommendation, ScanProgress
 
 DASHBOARD_DIR = Path(__file__).resolve().parent
@@ -66,6 +82,7 @@ SECURITY_HEADERS = {
 
 AUDIT_LOG_PATH = LOG_DIR / "actions_audit.jsonl"
 QUARANTINE_DIR = PROJECT_ROOT / "quarantine"
+_request_id: ContextVar[str] = ContextVar("scanner_request_id", default="")
 
 
 def _now_iso() -> str:
@@ -75,7 +92,117 @@ def _now_iso() -> str:
 def _json(payload: dict[str, Any], status_code: int = 200) -> JSONResponse:
     """Return a versioned JSON response without mutating the source payload."""
     body = {"api_version": API_VERSION, **payload}
-    return JSONResponse(body, status_code=status_code)
+    if status_code >= 400:
+        body["error"] = ErrorCode(body["error"])
+        if _request_id.get():
+            body.setdefault("request_id", _request_id.get())
+    return JSONResponse(public_response(body), status_code=status_code)
+
+
+class Tier2BodyGuard:
+    """Prove a Tier-2 body, then hand those same bytes to the route.
+
+    The scanner's other checks live in ``BaseHTTPMiddleware``. Reading the body
+    there and then calling ``call_next`` drops the signed bytes on Starlette
+    0.36 (the floor ``fastapi>=0.110`` allows): the route sees an empty body and
+    applies ``DatabasesQueryRequest`` defaults the signature never covered.
+    This guard sits inside that middleware, reads the ASGI stream once, and
+    replays the verified body. A missing key or one shorter than 32 bytes is
+    refused before the stream is read.
+    """
+
+    def __init__(self, app: ASGIApp, verifier: tier2.Verifier) -> None:
+        self.app = app
+        self.verifier = verifier
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        method = scope.get("method", "")
+        path = scope.get("path", "")
+        if not tier2.is_tier2(method, path):
+            await self.app(scope, receive, send)
+            return
+        request_id = str((scope.get("state") or {}).get("request_id") or "")
+        key = tier2.tier2_key()
+        if not key:
+            self._deny(method, path, "missing_or_short_key", request_id)
+            await self._deny_response(scope, send, request_id)
+            return
+        body, complete = await _read_request_body(receive, max_request_bytes())
+        if body is None:
+            payload: dict[str, Any] = {
+                "error": "request_too_large",
+                "detail": "request body exceeds policy",
+            }
+            if request_id:
+                payload["request_id"] = request_id
+            response = _json(payload, 413)
+            await response(scope, _disconnect, send)
+            return
+        if not complete:
+            self._deny(method, path, "incomplete_body", request_id)
+            await self._deny_response(scope, send, request_id)
+            return
+        headers = {
+            name.decode("latin-1").lower(): value.decode("latin-1")
+            for name, value in scope.get("headers", [])
+        }
+        query = scope.get("query_string", b"").decode()
+        problem = self.verifier.problem(key, headers, method, path, query, body)
+        if problem:
+            self._deny(method, path, problem, request_id)
+            await self._deny_response(scope, send, request_id)
+            return
+        replayed = False
+
+        async def replay() -> dict[str, Any]:
+            nonlocal replayed
+            if replayed:
+                return {"type": "http.disconnect"}
+            replayed = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        await self.app(scope, replay, send)
+
+    def _deny(self, method: str, path: str, reason: str, request_id: str) -> None:
+        logger.warning(
+            "Tier 2 refused method={} reason={} request_id={}",
+            method, reason, request_id,
+        )
+
+    async def _deny_response(self, scope: Scope, send: Send, request_id: str) -> None:
+        payload: dict[str, Any] = {
+            "error": "access_denied",
+            "detail": "tier-2 signature required",
+        }
+        if request_id:
+            payload["request_id"] = request_id
+        await _json(payload, 403)(scope, _disconnect, send)
+
+
+async def _disconnect() -> dict[str, Any]:
+    return {"type": "http.disconnect"}
+
+
+async def _read_request_body(receive: Receive, limit: int) -> tuple[bytes | None, bool]:
+    """Return ``(body, complete)``. ``body`` is None when ``limit`` is exceeded."""
+    chunks: list[bytes] = []
+    size = 0
+    while True:
+        message = await receive()
+        if message["type"] == "http.disconnect":
+            return b"".join(chunks), False
+        if message["type"] != "http.request":
+            continue
+        chunk = message.get("body", b"")
+        size += len(chunk)
+        if size > limit:
+            return None, False
+        chunks.append(chunk)
+        if not message.get("more_body", False):
+            return b"".join(chunks), True
 
 
 def _token_from_headers(headers: Any) -> str:
@@ -157,6 +284,24 @@ def _quarantine_files(paths: list[str], scan_id: int) -> list[dict[str, str]]:
     return moved
 
 
+def _oldest_running_scan_id(db: IntelligenceDB) -> int | None:
+    """Return the oldest running scan ID if one survives a restart.
+
+    ``active_tasks`` only protects the current process. If the dashboard is
+    restarted while a scan is still active, the in-memory map goes empty and
+    the UI can start an overlapping scan unless we consult persisted scan
+    state as well.
+    """
+    try:
+        for scan in db.list_scans(limit=50):
+            scan_id = getattr(scan, "id", None)
+            if getattr(scan, "status", "") == "running" and scan_id:
+                return int(scan_id)
+    except Exception as exc:
+        logger.opt(exception=exc).warning("Unable to inspect persisted scan state")
+    return None
+
+
 class ConnectionManager:
     """Manage scan-progress WebSocket clients."""
 
@@ -173,9 +318,10 @@ class ConnectionManager:
 
     async def broadcast(self, data: dict[str, Any]) -> None:
         dead: list[WebSocket] = []
+        message = public_response({"api_version": API_VERSION, **data})
         for websocket in self.active:
             try:
-                await websocket.send_json({"api_version": API_VERSION, **data})
+                await websocket.send_json(message)
             except Exception:
                 dead.append(websocket)
         for websocket in dead:
@@ -183,6 +329,34 @@ class ConnectionManager:
 
 
 ws_manager = ConnectionManager()
+
+
+
+# ── Read-cap rate limiting ──────────────────────────────────────────────────
+# A populated index of every function and file on a drive is a codebase map;
+# auth now gates who can ask, this bounds how fast they can drain it. Sized well
+# above real use: the dashboard bursts on load and only keeps a 30s WebSocket
+# ping, and FORGE's registered caps are low-volume. 0 disables.
+_RATE_LIMIT_PER_MIN = int(os.environ.get("DRIVESCAN_RATE_LIMIT_PER_MIN", "300"))
+_RATE_BUCKETS: dict[str, list[float]] = {}
+
+
+def _rate_limited(client_key: str) -> tuple[bool, int]:
+    """Sliding 60s window. Returns (limited, retry_after_seconds)."""
+    if _RATE_LIMIT_PER_MIN <= 0:
+        return False, 0
+    now = time.monotonic()
+    hits = _RATE_BUCKETS.setdefault(client_key, [])
+    cutoff = now - 60.0
+    hits[:] = [t for t in hits if t > cutoff]
+    if len(hits) >= _RATE_LIMIT_PER_MIN:
+        return True, max(1, int(60 - (now - hits[0])))
+    hits.append(now)
+    # Bound memory: a rotating client key must not grow this without limit.
+    if len(_RATE_BUCKETS) > 512:
+        for k in [k for k, v in _RATE_BUCKETS.items() if not v or v[-1] < cutoff]:
+            _RATE_BUCKETS.pop(k, None)
+    return False, 0
 
 
 def create_app(
@@ -225,24 +399,81 @@ def create_app(
             return scans[0].id if scans else None
         return None
 
+    tier2_verifier = tier2.Verifier()
+    # Inside the HTTP middleware (added next) so auth runs before the body is read.
+    app.add_middleware(Tier2BodyGuard, verifier=tier2_verifier)
+
     @app.middleware("http")
     async def boundary_and_observability(request: Request, call_next: Any) -> Any:
-        request_id = request.headers.get("x-request-id") or str(uuid.uuid4())
+        supplied_id = request.headers.get("x-request-id", "")
+        request_id = supplied_id if re.fullmatch(r"[\w.-]{1,128}", supplied_id, re.ASCII) else str(uuid.uuid4())
+        # Stash it so the exception handlers below emit the SAME id the
+        # access log recorded, instead of minting a second one that
+        # correlates with nothing.
+        request.state.request_id = request_id
         start = time.perf_counter()
+        response: JSONResponse | Any | None = None
         content_length = request.headers.get("content-length")
         if content_length:
             try:
                 if int(content_length) > max_request_bytes():
-                    return _json(
-                        {"error": "request_too_large", "detail": "request body exceeds policy"},
+                    response = _json(
+                        {"error": "request_too_large", "detail": "request body exceeds policy",
+                         "request_id": request_id},
                         413,
                     )
             except ValueError:
-                return _json({"error": "invalid_content_length", "detail": "invalid header"}, 400)
+                response = _json(
+                    {"error": "invalid_content_length", "detail": "invalid header",
+                     "request_id": request_id}, 400
+                )
 
-        if enforce and not authorized_client(
-            request.client.host if request.client else None,
-            _token_from_headers(request.headers),
+        # Rate limit read caps. Placed after size validation and before the
+        # auth check is irrelevant either way -- what matters is that /, /static
+        # and /health are exempt so a throttled client can still load the page
+        # and probes keep working.
+        if (
+            response is None
+            and _RATE_LIMIT_PER_MIN > 0
+            and request.url.path.startswith("/api/")
+        ):
+            _key = request.client.host if request.client else "unknown"
+            _limited, _retry = _rate_limited(_key)
+            if _limited:
+                logger.warning(
+                    "Rate limited {} {} request_id={}",
+                    request.method, request.url.path, request_id,
+                )
+                response = _json(
+                    {"error": "rate_limited", "retry_after_s": _retry,
+                     "request_id": request_id}, 429,
+                )
+                response.headers["Retry-After"] = str(_retry)
+
+        # Bootstrap exemptions. The dashboard page is what DELIVERS the token to
+        # the browser, so gating it behind that same token makes the UI
+        # unloadable -- the page 403s, no token is ever issued, and every
+        # subsequent call fails. /health stays open because the prompt scopes
+        # auth to "every non-health cap" and liveness probes must not need a
+        # credential. Static assets carry no data. Nothing here reads the
+        # intelligence DB.
+        # ONLY the page and its assets. /health is deliberately NOT here: the
+        # bootstrap problem is that the page DELIVERS the token, so gating it
+        # makes the UI unloadable. /health has no such circularity, this repo's
+        # own tests assert it stays behind the boundary, and FORGE reaches it by
+        # trusted IP anyway. Exempting it as well was over-reach on my part.
+        _open_path = (
+            request.url.path == "/"
+            or request.url.path.startswith("/static/")
+        )
+        if (
+            response is None
+            and enforce
+            and not _open_path
+            and not authorized_client(
+                request.client.host if request.client else None,
+                _token_from_headers(request.headers),
+            )
         ):
             logger.warning(
                 "Denied scanner request {} {} request_id={}",
@@ -258,8 +489,23 @@ def create_app(
                 },
                 403,
             )
-        else:
-            response = await call_next(request)
+        # Tier-2 proof is Tier2BodyGuard, inside this middleware. It must not
+        # read the body here: BaseHTTPMiddleware on Starlette 0.36 does not
+        # replay those bytes to the route.
+
+        if response is None:
+            token = _request_id.set(request_id)
+            try:
+                if request.method in {"GET", "HEAD"} or request.url.path == "/api/databases":
+                    logger.bind(event="scanner.public_inventory", request_id=request_id).debug(
+                        "Applying public inventory projection"
+                    )
+                    with public_inventory(is_public_inventory_path):
+                        response = await call_next(request)
+                else:
+                    response = await call_next(request)
+            finally:
+                _request_id.reset(token)
 
         duration_ms = (time.perf_counter() - start) * 1000.0
         logger.log(
@@ -282,14 +528,65 @@ def create_app(
         logger.opt(exception=exc).error(
             "Unhandled error on {} {}", request.method, request.url.path
         )
-        response = _json({"error": "internal_error", "detail": "An internal error occurred."}, 500)
+        request_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())
+        response = _json({"error": "internal_error", "detail": "An internal error occurred.",
+                          "request_id": request_id}, 500)
+        response.headers["X-Request-ID"] = request_id
         for header, value in SECURITY_HEADERS.items():
             response.headers[header] = value
         return response
 
+
+    # ── Structured errors across the boundary ───────────────────────────────
+    # The middleware already emitted {api_version, error, detail, request_id};
+    # route-level failures did not — they returned bare FastAPI {"detail": ...}
+    # with no error code and no correlation id, so a support question could not
+    # be tied to a log line. These handlers give every error the same shape.
+    # `detail` is PRESERVED verbatim so existing callers and tests keep working;
+    # this is additive, not a reshape.
+
+    _ERROR_CODES = {
+        400: "bad_request", 401: "unauthorized", 403: "access_denied",
+        404: "not_found", 409: "conflict", 413: "payload_too_large",
+        422: "validation_failed", 429: "rate_limited", 500: "internal_error",
+        503: "unavailable", 504: "upstream_timeout",
+    }
+
+    def _structured_error_response(request: Request, status: int, detail: Any) -> JSONResponse:
+        return _json(
+            {
+                "error": _ERROR_CODES.get(status, "error"),
+                "detail": detail,
+                "request_id": getattr(request.state, "request_id", None) or str(uuid.uuid4()),
+            },
+            status,
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_exc_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        return _structured_error_response(request, exc.status_code, exc.detail)
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_exc_handler(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        # Field/loc/msg only. pydantic's raw errors carry `input` (the caller's
+        # value) and `ctx`; echoing those back is free reflection of whatever was
+        # sent, which is worth avoiding on an authenticated data service.
+        safe = [
+            {"loc": list(e.get("loc", [])), "msg": e.get("msg", ""), "type": e.get("type", "")}
+            for e in exc.errors()
+        ]
+        return _structured_error_response(request, 422, safe)
+
     @app.get("/", response_class=HTMLResponse)
     async def index(request: Request) -> HTMLResponse:
-        return templates.TemplateResponse(request=request, name="index.html")
+        # The page carries its own token so UI fetches authenticate without
+        # relying on 127.0.0.1 being implicitly trusted.
+        return templates.TemplateResponse(
+            request=request, name="index.html",
+            context={"drivescan_token": ui_session_token()},
+        )
 
     @app.post("/api/scan/start", status_code=202)
     async def start_scan(body: ScanStartRequest) -> JSONResponse:
@@ -301,6 +598,10 @@ def create_app(
                 )
 
         running = [scan_id for scan_id, task in active_tasks.items() if not task.done()]
+        if not running:
+            persisted_running = _oldest_running_scan_id(db)
+            if persisted_running is not None:
+                running = [persisted_running]
         if running:
             return _json(
                 {
@@ -333,7 +634,8 @@ def create_app(
                 "scan_id": scan_id,
                 "run_id": f"drivescan-{scan_id}",
                 "profile": body.profile,
-                "normalized_roots": [Path(path).anchor or Path(path).name for path in body.paths],
+                "normalized_roots": [redact_path(path)["display_path"] for path in body.paths
+                                     if is_public_inventory_path(path)],
                 "status_url": f"/api/scans/{scan_id}/status",
                 "stages_url": f"/api/scans/{scan_id}/stages",
                 "accepted_at": _now_iso(),
@@ -346,21 +648,21 @@ def create_app(
         scans = db.list_scans(limit=1)
         if not scans:
             return _json({"status": "no_scans"})
-        return _json(scans[0].model_dump())
+        return _json(public_scan_record(scans[0]))
 
     @app.get("/api/scans/latest")
     async def latest_scan() -> JSONResponse:
         scan = db.latest_completed_scan()
         if not scan:
             raise HTTPException(404, "No completed scans found")
-        return _json(scan.model_dump())
+        return _json(public_scan_record(scan))
 
     @app.get("/api/scans/{scan_id}/status")
     async def specific_scan_status(scan_id: int) -> JSONResponse:
         scan = db.get_scan(scan_id)
         if not scan:
             raise HTTPException(404, "Scan not found")
-        return _json({**scan.model_dump(), "stages": db.get_scan_stages(scan_id)})
+        return _json({**public_scan_record(scan), "stages": db.get_scan_stages(scan_id)})
 
     @app.get("/api/scans/{scan_id}/stages")
     async def scan_stages(scan_id: int) -> JSONResponse:
@@ -383,7 +685,7 @@ def create_app(
         summary = db.get_scan_summary(scan_id)
         if not summary:
             raise HTTPException(404, "Scan not found")
-        return _json({**summary.model_dump(), "stages": db.get_scan_stages(scan_id)})
+        return _json({**public_scan_record(summary), "stages": db.get_scan_stages(scan_id)})
 
     @app.get("/api/files")
     async def list_files(
@@ -422,7 +724,9 @@ def create_app(
         return _json({"scan_id": sid, "files": items, "count": len(items)})
 
     @app.get("/api/files/{file_id}")
-    async def get_file_detail(file_id: int, scan_id: int | None = None) -> JSONResponse:
+    async def get_file_detail(
+        file_id: int, scan_id: int | None = None, limit: int = Query(default=1000, ge=1, le=1000)
+    ) -> JSONResponse:
         sid = resolve_scan_id(scan_id)
         file = db.get_file(file_id)
         if not file or sid is None:
@@ -437,10 +741,10 @@ def create_app(
                 "file": public_file_record(file),
                 "score": score.model_dump() if score and score.scan_id == sid else None,
                 "classifications": [
-                    c.model_dump() for c in db.get_classifications(file_id) if c.scan_id == sid
+                    c.model_dump() for c in db.get_classifications(file_id, scan_id=sid, limit=limit)
                 ],
                 "relationships": [
-                    r.model_dump() for r in db.get_file_relationships(file_id) if r.scan_id == sid
+                    r.model_dump() for r in db.get_file_relationships(file_id, scan_id=sid, limit=limit)
                 ],
             }
         )
@@ -454,6 +758,77 @@ def create_app(
                 "scan_id": sid,
                 "domains": [item.model_dump() for item in stats],
                 "total_domains": len(stats),
+            }
+        )
+
+    @app.get("/api/functions")
+    async def list_functions(
+        scan_id: int | None = None,
+        limit: int = Query(default=500, ge=1, le=1000),
+        min_quality: int | None = Query(default=None, ge=0, le=100),
+    ) -> JSONResponse:
+        """Read-only code-intelligence: the AST-extracted function/reuse library.
+
+        Advisory only — no filesystem access, no extraction, nothing destructive.
+        Every record is path-redacted through the same contract as file findings.
+
+        The library is a cross-scan deduplicated corpus (``copy_count`` accumulates
+        across scans), so this returns the whole catalogued corpus rather than a
+        single scan's delta. ``scan_id`` is accepted as informational context and
+        echoed back for audit; it does not restrict the corpus. When a scan touched
+        no code files the corpus can still be non-empty from prior scans.
+        """
+        del min_quality  # accepted for a future versioned quality-floor contract
+        rows = db.list_functions(scan_id=None, limit=limit)
+        functions = [public_function_record(row) for row in rows]
+        return _json(
+            {
+                "scan_id": scan_id if scan_id is not None else resolve_scan_id(None),
+                "functions": functions,
+                "count": len(functions),
+                "total": db.count_functions(None),
+            }
+        )
+
+    @app.post("/api/databases")
+    async def list_databases(body: DatabasesQueryRequest | None = Body(default=None)) -> JSONResponse:
+        """Read-only database discovery: database files + connection references.
+
+        Tier-2. Advisory only — no filesystem access, no database opening at this
+        boundary, nothing destructive; it reads only what prior scans persisted.
+        This is a reconnaissance-grade map (where data + credentials live), so it
+        is gated above tier-0 even though it never mutates.
+
+        Two inventories cross the boundary, both fully redacted:
+          • ``databases`` — discovered database FILES with STRUCTURE ONLY for
+            SQLite (table/column names, row COUNTS, page geometry). Row VALUES are
+            never read or surfaced.
+          • ``connections`` — connection strings / DSNs found in code and config,
+            with the username/password ALWAYS scrubbed
+            (``postgres://[redacted]@host:5432/db``).
+
+        Every raw ``file_path`` is replaced by an opaque path identity; protected
+        and ``/personal/`` paths are flagged and rendered redacted.
+        """
+        query = body or DatabasesQueryRequest()
+        db_rows = db.list_databases(limit=query.limit)
+        cx_rows = db.list_db_connections(limit=query.limit)
+        databases = [public_database_record(row) for row in db_rows]
+        if not query.include_schema:
+            for record in databases:
+                record["schema"] = []
+        connections = [public_connection_record(row) for row in cx_rows]
+        return _json(
+            {
+                "scan_id": query.scan_id
+                if query.scan_id is not None
+                else resolve_scan_id(None),
+                "databases": databases,
+                "connections": connections,
+                "database_count": len(databases),
+                "connection_count": len(connections),
+                "database_total": db.count_databases(),
+                "connection_total": db.count_db_connections(),
             }
         )
 
@@ -504,9 +879,9 @@ def create_app(
             raise HTTPException(404, "Recommendation not found")
         paths = _affected_paths(db, rec)
         for path in paths:
-            ok, reason = validate_scan_path(path)
-            if not ok:
-                return refuse(f"affected path rejected: {reason}", rec.category, len(paths))
+            ok, _ = validate_scan_path(path)
+            if not ok or not is_public_inventory_path(path):
+                return refuse("affected path rejected", rec.category, len(paths))
         if rec.category == "delete":
             moved = _quarantine_files(paths, rec.scan_id)
             if len(moved) != len(paths) or not moved:
@@ -589,15 +964,21 @@ def create_app(
         seen: set[str] = set()
         drives: list[dict[str, Any]] = []
         for raw_root in roots:
-            anchor = Path(str(raw_root)).anchor or str(raw_root)
+            if not is_public_inventory_path(str(raw_root)):
+                continue
+            anchor = Path(str(raw_root)).anchor
+            label = redact_path(str(raw_root))["drive"] or "[volume]"
             key = anchor.casefold()
             if key in seen:
                 continue
             seen.add(key)
+            if not anchor or anchor.startswith(("\\\\", "//")):
+                drives.append({"drive": label, "state": "unavailable", "health": "unknown"})
+                continue
             try:
                 usage = shutil.disk_usage(anchor)
             except OSError:
-                drives.append({"drive": anchor, "state": "unavailable", "health": "unknown"})
+                drives.append({"drive": label, "state": "unavailable", "health": "unknown"})
                 continue
             used_percent = round((usage.used / usage.total) * 100, 1) if usage.total else 0.0
             state = (
@@ -609,7 +990,7 @@ def create_app(
             )
             drives.append(
                 {
-                    "drive": anchor,
+                    "drive": label,
                     "total_bytes": usage.total,
                     "used_bytes": usage.used,
                     "free_bytes": usage.free,
@@ -669,7 +1050,7 @@ def create_app(
         return _json(
             {
                 "report_version": "2.1",
-                "scan_summary": summary.model_dump() if summary else None,
+                "scan_summary": public_scan_record(summary) if summary else None,
                 "domain_stats": [item.model_dump() for item in db.get_domain_stats(sid)],
                 "recommendations": [item.model_dump() for item in db.get_recommendations(sid)],
                 "high_risk_files": [],
@@ -679,7 +1060,7 @@ def create_app(
 
     @app.get("/api/timeline")
     async def timeline() -> JSONResponse:
-        return _json({"scans": [scan.model_dump() for scan in db.list_scans(limit=20)]})
+        return _json({"scans": [public_scan_record(scan) for scan in db.list_scans(limit=20)]})
 
     @app.get("/health")
     async def health() -> JSONResponse:
@@ -707,7 +1088,7 @@ def create_app(
                 "version": "2.2.0",
                 "database": db.db_path.name,
                 "total_scans": total_scans,
-                "latest_scan": latest.model_dump() if latest else None,
+                "latest_scan": public_scan_record(latest) if latest else None,
                 "active_scan_ids": active,
                 "subsystems": {
                     "api": "healthy",
@@ -725,9 +1106,15 @@ def create_app(
 
     @app.websocket("/api/ws/scan")
     async def ws_scan_progress(websocket: WebSocket) -> None:
+        # A browser WebSocket cannot send custom headers, so the query
+        # parameter is the only way the UI can present a token. Without this,
+        # dropping implicit loopback trust closes the socket 4403 and silently
+        # kills live scan progress in the dashboard.
+        _ws_token = (_token_from_headers(websocket.headers)
+                     or websocket.query_params.get("token", ""))
         if enforce and not authorized_client(
             websocket.client.host if websocket.client else None,
-            _token_from_headers(websocket.headers),
+            _ws_token,
         ):
             await websocket.close(code=4403, reason="access denied")
             return

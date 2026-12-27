@@ -1,0 +1,39 @@
+name: Scanner boundary
+on:
+  pull_request:
+  push:
+    branches: [main, agent/stranded-hammer-worktree-20261206]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  boundary:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+      DRIVESCAN_HOST: "127.0.0.1"
+      DRIVESCAN_PORT: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Isolate the scanner database
+        run: |
+          "DRIVESCAN_DB_PATH=$env:RUNNER_TEMP\scanner-fixtures.db" >> $env:GITHUB_ENV
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Test every capability with synthetic data
+        run: >-
+          python -m pytest -q -p no:cacheprovider --tb=short
+          tests/test_cap_schema_path_boundary.py
+          tests/test_path_redaction_boundary.py
+          tests/test_personal_read_boundary.py
+          tests/test_egress_path_redaction.py
+          tests/test_stored_secret_boundary.py
+          tests/test_broker_boundary.py
+          tests/test_scanner_p0_review.py
+      - name: Run full scanner suite
+        run: python -m pytest -q -p no:cacheprovider --tb=short

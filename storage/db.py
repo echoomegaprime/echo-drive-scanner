@@ -9,14 +9,21 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from loguru import logger
 
+from intelligence.function_library import (
+    SECRET_PROVIDERS,
+    scrub_config,
+    scrub_source,
+    stored_length_bucket,
+)
 from storage.models import (
     Classification,
     DomainStats,
@@ -310,6 +317,41 @@ CREATE TABLE IF NOT EXISTS lib_credentials (
     UNIQUE(credential_key, file_path)
 );
 
+-- ── Discovered Database Files ──────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS databases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    engine TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    size_bytes INTEGER DEFAULT 0,
+    mtime TEXT,
+    table_count INTEGER,
+    total_rows INTEGER,
+    page_size INTEGER,
+    page_count INTEGER,
+    schema_json TEXT,
+    schema_readable INTEGER DEFAULT 0,
+    schema_error TEXT,
+    first_seen_scan INTEGER,
+    last_seen_scan INTEGER,
+    UNIQUE(file_path)
+);
+
+-- ── Discovered Database Connection References ───────────────────────────────
+-- Connection strings / DSNs found in code and config. Credentials are scrubbed
+-- BEFORE persistence: redacted_uri never contains a username or password.
+CREATE TABLE IF NOT EXISTS db_connections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    engine TEXT NOT NULL,
+    host TEXT,
+    port INTEGER,
+    database_name TEXT,
+    redacted_uri TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    line_number INTEGER,
+    scan_id INTEGER,
+    UNIQUE(redacted_uri, file_path, line_number)
+);
+
 -- ── Sensitive File Findings ────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS sensitive_findings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -451,6 +493,10 @@ CREATE INDEX IF NOT EXISTS idx_lib_endpoints ON lib_endpoints(method, path);
 CREATE INDEX IF NOT EXISTS idx_lib_prompts ON lib_prompts(prompt_type);
 CREATE INDEX IF NOT EXISTS idx_lib_creds ON lib_credentials(credential_key);
 CREATE INDEX IF NOT EXISTS idx_sensitive ON sensitive_findings(secret_type);
+CREATE INDEX IF NOT EXISTS idx_databases_engine ON databases(engine);
+CREATE INDEX IF NOT EXISTS idx_databases_path ON databases(file_path);
+CREATE INDEX IF NOT EXISTS idx_db_conns_engine ON db_connections(engine);
+CREATE INDEX IF NOT EXISTS idx_db_conns_host ON db_connections(host);
 CREATE INDEX IF NOT EXISTS idx_file_hashes ON file_hashes(sha256);
 CREATE INDEX IF NOT EXISTS idx_scan_stages_scan ON scan_stages(scan_id);
 CREATE INDEX IF NOT EXISTS idx_scan_observations_scan ON scan_file_observations(scan_id);
@@ -462,6 +508,21 @@ CREATE INDEX IF NOT EXISTS idx_scan_scores_domain ON scan_score_observations(pri
 
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+_public_path_filter: ContextVar[Callable[[str], bool] | None] = ContextVar(
+    "scanner_public_path_filter", default=None
+)
+
+
+@contextmanager
+def public_inventory(visible: Callable[[str], bool]) -> Generator[None, None, None]:
+    """Restrict database reads in this request without changing persisted rows."""
+    token = _public_path_filter.set(visible)
+    try:
+        yield
+    finally:
+        _public_path_filter.reset(token)
 
 
 class IntelligenceDB:
@@ -489,6 +550,35 @@ class IntelligenceDB:
             }
             if "scan_id" not in duplicate_columns:
                 conn.execute("ALTER TABLE duplicate_clusters ADD COLUMN scan_id INTEGER")
+            # Acquire the writer lock before checking the marker. The marker and
+            # all logical row updates commit together, including after a retry.
+            conn.execute("INSERT OR IGNORE INTO schema_info VALUES ('library_scrub_v1', 'pending')")
+            if conn.execute(
+                "SELECT value FROM schema_info WHERE key='library_scrub_v1'"
+            ).fetchone()[0] == "pending":
+                conn.create_function("scrub_source", 1, scrub_source)
+                conn.create_function("scrub_config", 2, scrub_config)
+                conn.create_function("finding_bucket", 1, stored_length_bucket)
+                for table, columns in (
+                    ("files", ("content_sample",)),
+                    ("lib_functions", ("body", "docstring", "signature")),
+                    ("lib_prompts", ("content",)),
+                    ("lib_errors", ("handler_body",)),
+                    ("lib_schemas", ("definition",)),
+                ):
+                    for column in columns:
+                        conn.execute(f"UPDATE {table} SET {column}=scrub_source({column}) "
+                                     f"WHERE {column} IS NOT scrub_source({column})")
+                conn.execute("UPDATE lib_configs SET value_preview=scrub_config(key,value_preview) "
+                             "WHERE value_preview IS NOT scrub_config(key,value_preview)")
+                conn.execute("UPDATE sensitive_findings SET match_preview=finding_bucket(match_preview) "
+                             "WHERE match_preview IS NOT finding_bucket(match_preview)")
+                providers = tuple(sorted(SECRET_PROVIDERS))
+                marks = ",".join("?" for _ in providers)
+                conn.execute(f"UPDATE sensitive_findings SET secret_type='unknown' "
+                             f"WHERE secret_type NOT IN ({marks})", providers)
+                conn.execute("UPDATE schema_info SET value='complete' WHERE key='library_scrub_v1'")
+                logger.bind(event="scanner.library_scrub", version=1).debug("Scrubbed stored excerpts")
             conn.execute(
                 "INSERT OR REPLACE INTO schema_info (key, value) VALUES (?, ?)",
                 ("version", SCHEMA_VERSION),
@@ -506,6 +596,38 @@ class IntelligenceDB:
         conn.execute("PRAGMA cache_size=-64000")  # 64MB cache
         conn.execute("PRAGMA temp_store=MEMORY")
         try:
+            visible = _public_path_filter.get()
+            if visible is not None:
+                conn.create_function("public_path", 1, visible, deterministic=True)
+                # Connection-local views apply before counts, ordering and pagination.
+                # A write-capable scanner connection never installs these views.
+                for table, column in (
+                    ("files", "path"), ("scan_file_observations", "path"),
+                    ("lib_functions", "file_path"), ("databases", "file_path"),
+                    ("db_connections", "file_path"), ("sensitive_findings", "file_path"),
+                ):
+                    conn.execute(f"CREATE TEMP VIEW {table} AS SELECT * FROM main.{table} "
+                                 f"WHERE public_path({column})")
+                conn.executescript("""
+                    CREATE TEMP VIEW relationships AS SELECT * FROM main.relationships
+                    WHERE EXISTS (SELECT 1 FROM files f WHERE f.id=source_file_id)
+                      AND EXISTS (SELECT 1 FROM files f WHERE f.id=target_file_id);
+                    CREATE TEMP VIEW duplicate_clusters AS SELECT * FROM main.duplicate_clusters c
+                    WHERE NOT EXISTS (SELECT 1 FROM main.duplicate_members m
+                        WHERE m.cluster_id=c.id
+                          AND NOT EXISTS (SELECT 1 FROM files f WHERE f.id=m.file_id));
+                    CREATE TEMP VIEW project_proposals AS SELECT * FROM main.project_proposals p
+                    WHERE NOT EXISTS (SELECT 1 FROM json_each(
+                        CASE WHEN json_valid(p.source_files) THEN p.source_files ELSE '[]' END)
+                        WHERE NOT public_path(value))
+                      AND (p.source_files IS NULL OR json_valid(p.source_files));
+                    CREATE TEMP VIEW recommendations AS SELECT * FROM main.recommendations r
+                    WHERE (r.affected_files IS NULL OR json_valid(r.affected_files))
+                      AND NOT EXISTS (SELECT 1 FROM json_each(
+                        CASE WHEN json_valid(r.affected_files) THEN r.affected_files ELSE '[]' END)
+                        WHERE NOT EXISTS (SELECT 1 FROM files f WHERE f.id=value));
+                    PRAGMA query_only=ON;
+                """)
             yield conn
         finally:
             conn.close()
@@ -713,7 +835,7 @@ class IntelligenceDB:
                         file.parent_dir,
                         file.depth,
                         file.is_binary,
-                        file.content_sample,
+                        scrub_source(file.content_sample),
                         file.file_signature,
                         file.scan_id,
                         file.modified_at,
@@ -744,7 +866,7 @@ class IntelligenceDB:
                         file.parent_dir,
                         file.depth,
                         file.is_binary,
-                        file.content_sample,
+                        scrub_source(file.content_sample),
                         file.file_signature,
                         file.scan_id,
                         file.scan_id,
@@ -776,7 +898,7 @@ class IntelligenceDB:
                             f.sha256,
                             f.xxhash,
                             f.mime_type,
-                            f.content_sample,
+                            scrub_source(f.content_sample),
                             f.file_signature,
                             f.scan_id,
                             file_id,
@@ -804,7 +926,7 @@ class IntelligenceDB:
                             f.parent_dir,
                             f.depth,
                             f.is_binary,
-                            f.content_sample,
+                            scrub_source(f.content_sample),
                             f.file_signature,
                             f.scan_id,
                             f.scan_id,
@@ -966,12 +1088,15 @@ class IntelligenceDB:
             conn.commit()
             return len(classifications)
 
-    def get_classifications(self, file_id: int) -> list[Classification]:
-        """Get all classifications for a file."""
+    def get_classifications(
+        self, file_id: int, *, scan_id: int | None = None, limit: int = -1
+    ) -> list[Classification]:
+        """Get classifications for a file, optionally restricted to a scan and page."""
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM classifications WHERE file_id=? ORDER BY score DESC",
-                (file_id,),
+                """SELECT * FROM classifications WHERE file_id=? AND (? IS NULL OR scan_id=?)
+                   ORDER BY score DESC, id LIMIT ?""",
+                (file_id, scan_id, scan_id, limit),
             ).fetchall()
             return [Classification(**dict(r)) for r in rows]
 
@@ -1210,14 +1335,16 @@ class IntelligenceDB:
             conn.commit()
             return len(rels)
 
-    def get_file_relationships(self, file_id: int) -> list[Relationship]:
+    def get_file_relationships(
+        self, file_id: int, *, scan_id: int | None = None, limit: int = -1
+    ) -> list[Relationship]:
         """Get all relationships for a file (as source or target)."""
         with self._connect() as conn:
             rows = conn.execute(
                 """SELECT * FROM relationships
-                   WHERE source_file_id=? OR target_file_id=?
-                   ORDER BY confidence DESC""",
-                (file_id, file_id),
+                   WHERE (source_file_id=? OR target_file_id=?) AND (? IS NULL OR scan_id=?)
+                   ORDER BY confidence DESC, id LIMIT ?""",
+                (file_id, file_id, scan_id, scan_id, limit),
             ).fetchall()
             return [Relationship(**dict(r)) for r in rows]
 
@@ -1563,8 +1690,8 @@ class IntelligenceDB:
             # Score averages
             avg_row = conn.execute(
                 """SELECT AVG(quality_score) as avg_q, AVG(importance_score) as avg_i,
-                   SUM(CASE WHEN risk_score >= 70 THEN 1 ELSE 0 END) as high_risk,
-                   SUM(CASE WHEN sensitivity_score >= 70 THEN 1 ELSE 0 END) as sensitive
+                   COALESCE(SUM(CASE WHEN risk_score >= 70 THEN 1 ELSE 0 END), 0) as high_risk,
+                   COALESCE(SUM(CASE WHEN sensitivity_score >= 70 THEN 1 ELSE 0 END), 0) as sensitive
                    FROM intelligence_scores WHERE scan_id=?""",
                 (scan_id,),
             ).fetchone()
@@ -1670,9 +1797,9 @@ class IntelligenceDB:
                         (
                             f["name"],
                             f["language"],
-                            f["signature"],
-                            f.get("docstring", ""),
-                            f.get("body", ""),
+                            scrub_source(f["signature"]),
+                            scrub_source(f.get("docstring", "")),
+                            scrub_source(f.get("body", "")),
                             f["body_hash"],
                             f["file_path"],
                             f.get("line_number"),
@@ -1726,7 +1853,7 @@ class IntelligenceDB:
                             s["schema_type"],
                             s.get("language", ""),
                             s["file_path"],
-                            s.get("definition", "")[:500],
+                            (scrub_source(s.get("definition")) or "")[:500],
                             scan_id,
                         ),
                     )
@@ -1765,7 +1892,7 @@ class IntelligenceDB:
                     """,
                         (
                             p["prompt_type"],
-                            p["content"],
+                            scrub_source(p["content"]),
                             p.get("length", 0),
                             p["file_path"],
                             scan_id,
@@ -1788,7 +1915,7 @@ class IntelligenceDB:
                     """,
                         (
                             c["key"],
-                            c.get("value_preview", ""),
+                            scrub_config(c["key"], c.get("value_preview", "")),
                             c.get("language", ""),
                             c["file_path"],
                             scan_id,
@@ -1810,7 +1937,7 @@ class IntelligenceDB:
                     """,
                         (
                             e["exception_type"],
-                            e.get("handler_body", ""),
+                            scrub_source(e.get("handler_body", "")),
                             e.get("language", ""),
                             e["file_path"],
                             scan_id,
@@ -1848,9 +1975,9 @@ class IntelligenceDB:
                     """,
                         (
                             s["file_path"],
-                            s["secret_type"],
+                            s["secret_type"] if s["secret_type"] in SECRET_PROVIDERS else "unknown",
                             s.get("line_number"),
-                            s.get("match_preview", ""),
+                            stored_length_bucket(s.get("length_bucket") or s.get("match_preview")),
                             scan_id,
                         ),
                     )
@@ -1860,6 +1987,23 @@ class IntelligenceDB:
 
             conn.commit()
         return counts
+
+    def secret_finding_summaries(self, scan_id: int, limit: int = 100) -> list[dict[str, Any]]:
+        """Local projection for the pending Tier-2 contract. Return only finding metadata."""
+        if not 1 <= limit <= 1000:
+            raise ValueError("finding limit must be between 1 and 1000")
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT secret_type AS provider, "
+                "CASE WHEN typeof(line_number)='integer' AND line_number >= 1 THEN line_number END "
+                "AS line, match_preview AS length_bucket FROM sensitive_findings "
+                "WHERE scan_id=? ORDER BY id LIMIT ?", (scan_id, limit),
+            )
+            return [
+                {"provider": row["provider"] if row["provider"] in SECRET_PROVIDERS else "unknown",
+                 "line": row["line"], "length_bucket": stored_length_bucket(row["length_bucket"])}
+                for row in rows
+            ]
 
     def update_file_hash(
         self, path: str, sha256: str, xxhash: str, size_bytes: int, modified_at: str, scan_id: int
@@ -1902,6 +2046,8 @@ class IntelligenceDB:
             "lib_errors",
             "lib_credentials",
             "sensitive_findings",
+            "databases",
+            "db_connections",
         ]
         with self._connect() as conn:
             for t in tables:
@@ -1923,3 +2069,194 @@ class IntelligenceDB:
             except Exception:
                 stats["top_duplicates"] = []
         return stats
+
+    def count_functions(self, scan_id: int | None = None) -> int:
+        """Return the number of catalogued functions, optionally scoped to one scan.
+
+        The function library is a cross-scan deduplicated corpus: a scan_id filter
+        matches functions first observed or last observed during that scan.
+        """
+        with self._connect() as conn:
+            if scan_id is None:
+                row = conn.execute("SELECT COUNT(*) FROM lib_functions").fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM lib_functions "
+                    "WHERE first_seen_scan = ? OR last_seen_scan = ?",
+                    (scan_id, scan_id),
+                ).fetchone()
+            return int(row[0]) if row else 0
+
+    def list_functions(
+        self,
+        scan_id: int | None = None,
+        *,
+        limit: int = 500,
+        min_quality: int | None = None,
+    ) -> list[dict]:
+        """Return catalogued functions from the reuse library, richest first.
+
+        Rows carry the raw ``file_path``; the service boundary is responsible for
+        redacting it before the record leaves the process. This method performs no
+        filesystem access and no extraction — it reads only the persisted library.
+        """
+        clauses: list[str] = []
+        params: list[Any] = []
+        if scan_id is not None:
+            clauses.append("(first_seen_scan = ? OR last_seen_scan = ?)")
+            params.extend((scan_id, scan_id))
+        if min_quality is not None:
+            clauses.append("quality_score >= ?")
+            params.append(int(min_quality))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        bounded_limit = max(1, min(int(limit), 1000))
+        params.append(bounded_limit)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT id, name, language, signature, docstring, body_hash,
+                       file_path, line_number, is_async, quality_score, patterns,
+                       arg_count, copy_count, first_seen_scan, last_seen_scan
+                FROM lib_functions
+                {where}
+                ORDER BY quality_score DESC, copy_count DESC, name ASC
+                LIMIT ?
+                """,
+                params,
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def store_database_discovery(self, scan_id: int, findings: dict) -> dict:
+        """Persist discovered database files and scrubbed connection references.
+
+        ``findings`` is the ``{"databases": [...], "connections": [...]}`` shape
+        produced by ``intelligence.database_discovery.discover_databases``. The
+        connection ``redacted_uri`` is already credential-scrubbed by the
+        discovery layer; no raw username/password ever reaches this method.
+        Returns per-kind counts. Individual rows are defended so one malformed
+        finding cannot abort the batch.
+        """
+        import json as _j
+
+        counts = {"databases": 0, "connections": 0}
+        with self._connect() as conn:
+            for db in findings.get("databases", []) or []:
+                try:
+                    conn.execute(
+                        """
+                        INSERT INTO databases
+                        (engine, file_path, size_bytes, mtime, table_count, total_rows,
+                         page_size, page_count, schema_json, schema_readable, schema_error,
+                         first_seen_scan, last_seen_scan)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        ON CONFLICT(file_path) DO UPDATE SET
+                          engine=excluded.engine,
+                          size_bytes=excluded.size_bytes,
+                          mtime=excluded.mtime,
+                          table_count=excluded.table_count,
+                          total_rows=excluded.total_rows,
+                          page_size=excluded.page_size,
+                          page_count=excluded.page_count,
+                          schema_json=excluded.schema_json,
+                          schema_readable=excluded.schema_readable,
+                          schema_error=excluded.schema_error,
+                          last_seen_scan=excluded.last_seen_scan
+                        """,
+                        (
+                            db["engine"],
+                            db["file_path"],
+                            int(db.get("size_bytes", 0) or 0),
+                            db.get("mtime"),
+                            db.get("table_count"),
+                            db.get("total_rows"),
+                            db.get("page_size"),
+                            db.get("page_count"),
+                            _j.dumps(db.get("schema") or []),
+                            1 if db.get("schema_readable") else 0,
+                            db.get("schema_error"),
+                            scan_id,
+                            scan_id,
+                        ),
+                    )
+                    counts["databases"] += 1
+                except Exception:
+                    pass
+            for cx in findings.get("connections", []) or []:
+                try:
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO db_connections
+                        (engine, host, port, database_name, redacted_uri, file_path,
+                         line_number, scan_id)
+                        VALUES (?,?,?,?,?,?,?,?)
+                        """,
+                        (
+                            cx["engine"],
+                            cx.get("host"),
+                            cx.get("port"),
+                            cx.get("database_name"),
+                            cx["redacted_uri"],
+                            cx["file_path"],
+                            cx.get("line_number"),
+                            scan_id,
+                        ),
+                    )
+                    counts["connections"] += 1
+                except Exception:
+                    pass
+            conn.commit()
+        return counts
+
+    def list_databases(self, *, limit: int = 500) -> list[dict]:
+        """Return discovered database files, largest first.
+
+        Rows carry the raw ``file_path``; the service boundary redacts it before
+        the record leaves the process. No filesystem access — reads only the
+        persisted inventory.
+        """
+        bounded = max(1, min(int(limit), 1000))
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, engine, file_path, size_bytes, mtime, table_count,
+                       total_rows, page_size, page_count, schema_json,
+                       schema_readable, schema_error, first_seen_scan, last_seen_scan
+                FROM databases
+                ORDER BY size_bytes DESC, engine ASC, id ASC
+                LIMIT ?
+                """,
+                (bounded,),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def count_databases(self) -> int:
+        """Return the number of catalogued database files."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT COUNT(*) FROM databases").fetchone()
+            return int(row[0]) if row else 0
+
+    def list_db_connections(self, *, limit: int = 500) -> list[dict]:
+        """Return discovered, credential-scrubbed connection references.
+
+        Every ``redacted_uri`` was scrubbed of username/password before storage.
+        Rows carry the raw ``file_path``; the boundary redacts it downstream.
+        """
+        bounded = max(1, min(int(limit), 1000))
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, engine, host, port, database_name, redacted_uri,
+                       file_path, line_number, scan_id
+                FROM db_connections
+                ORDER BY engine ASC, host ASC, id ASC
+                LIMIT ?
+                """,
+                (bounded,),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def count_db_connections(self) -> int:
+        """Return the number of catalogued connection references."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT COUNT(*) FROM db_connections").fetchone()
+            return int(row[0]) if row else 0

@@ -50,7 +50,7 @@ except ImportError:
 
 # Optional dependencies for rich content extraction
 try:
-    import fitz  # type: ignore[import-untyped]  # PyMuPDF
+    import pymupdf as fitz  # PyMuPDF
 
     HAS_FITZ = True
 except ImportError:
@@ -183,6 +183,30 @@ class ContentSampler:
         return out
 
     def sample_file(self, path: Path) -> FileSample:
+
+        # Read-time gate. The scanner already prunes protected subtrees, but this
+        # is the last point before bytes are actually opened, and it is the only
+        # layer that holds if some future caller reaches the sampler directly.
+        # Family content under an Auth-11 root must never enter intelligence.db.
+        from config import is_protected_path
+
+        # str() first: callers (and the existing test doubles) may pass a
+        # duck-typed path object, and is_protected_path -> os.path.realpath
+        # rejects anything that is not str/bytes/PathLike.
+        try:
+            _is_protected = is_protected_path(str(path))
+        except Exception:
+            _is_protected = True
+        if _is_protected:
+            logger.bind(event="sample_skipped", reason="protected_path").debug("Sample skipped")
+            # FileSample is a strict model with no skip fields; return an
+            # empty-content sample so callers see the file existed but no bytes
+            # were ever read from it.
+            return FileSample(
+                path=str(path), filename=path.name, extension=path.suffix,
+                size_bytes=0, mime_type="application/octet-stream",
+                content_sample=None, detected_domain="PROTECTED",
+            )
         """Sample a file and extract metadata.
 
         Args:
@@ -436,6 +460,7 @@ class ContentSampler:
 
     def _sample_sqlite(self, path: Path) -> tuple[str | None, list[str]]:
         """Sample SQLite database (table and column names)."""
+        conn: sqlite3.Connection | None = None
         try:
             conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
             cursor = conn.cursor()
@@ -452,13 +477,15 @@ class ContentSampler:
                 keywords.extend(columns)
 
             keywords.extend(tables)
-            conn.close()
 
             sample = f"Tables: {', '.join(tables[:10])}"
             return sample, keywords[:KEYWORD_LIMIT]
         except Exception as e:
             logger.debug(f"Could not sample SQLite {path}: {e}")
             return None, []
+        finally:
+            if conn is not None:
+                conn.close()
 
     def _extract_keywords_from_text(self, text: str) -> list[str]:
         """Extract top keywords from text content.

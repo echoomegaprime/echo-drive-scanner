@@ -3,30 +3,22 @@ Assimilator — Extract templates, patterns, and knowledge from scanned files.
 =============================================================================
 Analyzes code files for function signatures, class hierarchies, import graphs.
 Analyzes config files for reusable patterns. Analyzes docs for key facts.
-Stores templates and pushes extracted knowledge to Shared Brain.
+Stores extracted templates locally.
 """
 
 from __future__ import annotations
 
 import ast
 import json
-
-# ─── Config ──────────────────────────────────────────────────────────────────
-# Endpoints come from env; empty means "not configured" → pushes are skipped.
-import os
 import re
 from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import httpx
 from loguru import logger
 from pydantic import BaseModel, Field
 
-SHARED_BRAIN_URL = os.environ.get("DRIVESCAN_SHARED_BRAIN_URL", "")
-KNOWLEDGE_FORGE_URL = os.environ.get("DRIVESCAN_KNOWLEDGE_FORGE_URL", "")
-MEMORY_PRIME_URL = os.environ.get("DRIVESCAN_MEMORY_PRIME_URL", "")
 TEMPLATE_DIR = Path(__file__).parent.parent / "data" / "templates"
 TEMPLATE_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -166,8 +158,10 @@ class Assimilator:
         # Generate templates from patterns
         result.templates_created = self._generate_templates(result)
 
-        # Push knowledge to cloud
-        result.knowledge_pushed = await self._push_knowledge(result)
+        logger.bind(
+            event="scanner.assimilation.local", scan_id=scan_id,
+            files=result.files_processed, templates=result.templates_created,
+        ).debug("Local assimilation complete")
 
         logger.info(
             f"Assimilation complete: {result.files_processed} files, "
@@ -624,170 +618,6 @@ class Assimilator:
             maturity=maturity,
             content=content,
         )
-
-    async def _push_knowledge(self, result: AssimilationResult) -> int:
-        """Push assimilated knowledge to Shared Brain, Knowledge Forge, and Memory Prime."""
-        if not (SHARED_BRAIN_URL or KNOWLEDGE_FORGE_URL or MEMORY_PRIME_URL):
-            logger.info("Knowledge push disabled — no endpoints configured")
-            return 0
-        pushed = 0
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            # 1. Push code structure summary to Shared Brain
-            if result.code_analyses and SHARED_BRAIN_URL:
-                total_funcs = sum(len(ca.functions) for ca in result.code_analyses)
-                total_classes = sum(len(ca.classes) for ca in result.code_analyses)
-                total_lines = sum(ca.total_lines for ca in result.code_analyses)
-
-                lang_dist: dict[str, int] = defaultdict(int)
-                for ca in result.code_analyses:
-                    lang_dist[ca.language] += 1
-
-                content = (
-                    f"CODE ASSIMILATION: {len(result.code_analyses)} files analyzed. "
-                    f"{total_funcs} functions, {total_classes} classes, {total_lines:,} lines. "
-                    f"Languages: {', '.join(f'{k}({v})' for k, v in sorted(lang_dist.items(), key=lambda x: -x[1])[:5])}. "
-                    f"Templates created: {result.templates_created}."
-                )
-                try:
-                    resp = await client.post(
-                        f"{SHARED_BRAIN_URL}/ingest",
-                        json={
-                            "instance_id": "scanner_assimilator",
-                            "role": "assistant",
-                            "content": content,
-                            "importance": 5,
-                            "tags": ["scan", "assimilation", "code"],
-                        },
-                    )
-                    if resp.status_code < 300:
-                        pushed += 1
-                except Exception as e:
-                    result.errors.append(f"Code knowledge push failed: {e}")
-
-            # 2. Push doc summaries to Shared Brain
-            if result.doc_summaries and SHARED_BRAIN_URL:
-                facts = []
-                for ds in result.doc_summaries[:20]:
-                    for fact in ds.key_facts[:3]:
-                        facts.append(f"[{ds.title}] {fact}")
-
-                if facts:
-                    content = "EXTRACTED FACTS FROM DOCS:\n" + "\n".join(facts[:30])
-                    try:
-                        resp = await client.post(
-                            f"{SHARED_BRAIN_URL}/ingest",
-                            json={
-                                "instance_id": "scanner_assimilator",
-                                "role": "assistant",
-                                "content": content,
-                                "importance": 5,
-                                "tags": ["scan", "assimilation", "docs", "facts"],
-                            },
-                        )
-                        if resp.status_code < 300:
-                            pushed += 1
-                    except Exception as e:
-                        result.errors.append(f"Doc knowledge push failed: {e}")
-
-            # 3. Push graded templates to Knowledge Forge
-            for tpl in result.templates_graded if KNOWLEDGE_FORGE_URL else []:
-                try:
-                    forge_content = (
-                        f"TEMPLATE [{tpl.grade}] {tpl.name} ({tpl.category}): "
-                        f"score={tpl.score:.1%}, occurrences={tpl.occurrences}, "
-                        f"keys={tpl.key_count}, maturity={tpl.maturity}. "
-                        f"Content: {json.dumps(tpl.content, default=str)[:500]}"
-                    )
-                    resp = await client.post(
-                        f"{KNOWLEDGE_FORGE_URL}/ingest",
-                        json={
-                            "title": f"Template: {tpl.name}",
-                            "content": forge_content,
-                            "category": "template",
-                            "tags": ["template", tpl.category, tpl.grade, tpl.maturity],
-                            "metadata": {
-                                "grade": tpl.grade,
-                                "score": tpl.score,
-                                "occurrences": tpl.occurrences,
-                                "maturity": tpl.maturity,
-                                "category": tpl.category,
-                            },
-                        },
-                    )
-                    if resp.status_code < 300:
-                        pushed += 1
-                except Exception as e:
-                    result.errors.append(f"Knowledge Forge push failed for {tpl.name}: {e}")
-
-            # 4. Push graded templates to Shared Brain (importance scaled by grade)
-            grade_importance = {"A": 8, "B": 7, "C": 6, "D": 5, "F": 4}
-            for tpl in result.templates_graded if SHARED_BRAIN_URL else []:
-                try:
-                    content = (
-                        f"GRADED TEMPLATE [{tpl.grade}] {tpl.name}: "
-                        f"score={tpl.score:.1%}, {tpl.occurrences} occurrences, "
-                        f"{tpl.maturity} maturity. Category: {tpl.category}."
-                    )
-                    resp = await client.post(
-                        f"{SHARED_BRAIN_URL}/ingest",
-                        json={
-                            "instance_id": "scanner_assimilator",
-                            "role": "assistant",
-                            "content": content,
-                            "importance": grade_importance.get(tpl.grade, 5),
-                            "tags": ["scan", "template", tpl.category, f"grade_{tpl.grade}"],
-                        },
-                    )
-                    if resp.status_code < 300:
-                        pushed += 1
-                except Exception as e:
-                    result.errors.append(f"Brain template push failed for {tpl.name}: {e}")
-
-            # 5. Push template grading summary to Memory Prime
-            if result.templates_graded and MEMORY_PRIME_URL:
-                try:
-                    grade_dist: dict[str, int] = defaultdict(int)
-                    for tpl in result.templates_graded:
-                        grade_dist[tpl.grade] += 1
-
-                    resp = await client.post(
-                        f"{MEMORY_PRIME_URL}/store",
-                        json={
-                            "category": "scan_templates",
-                            "content": json.dumps(
-                                {
-                                    "templates_count": len(result.templates_graded),
-                                    "grade_distribution": dict(grade_dist),
-                                    "avg_score": round(
-                                        sum(t.score for t in result.templates_graded)
-                                        / max(len(result.templates_graded), 1),
-                                        3,
-                                    ),
-                                    "top_templates": [
-                                        {
-                                            "name": t.name,
-                                            "grade": t.grade,
-                                            "score": t.score,
-                                            "category": t.category,
-                                        }
-                                        for t in sorted(
-                                            result.templates_graded,
-                                            key=lambda x: x.score,
-                                            reverse=True,
-                                        )[:10]
-                                    ],
-                                    "timestamp": datetime.now(UTC).isoformat(),
-                                }
-                            ),
-                            "tags": ["scan", "templates", "grading"],
-                        },
-                    )
-                    if resp.status_code < 300:
-                        pushed += 1
-                except Exception as e:
-                    result.errors.append(f"Memory Prime template push failed: {e}")
-
-        return pushed
 
     @staticmethod
     def _ext_to_lang(ext: str) -> str:

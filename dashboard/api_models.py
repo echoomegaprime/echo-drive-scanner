@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -48,6 +49,19 @@ class ScanStartRequest(StrictModel):
         return normalized
 
 
+class DatabasesQueryRequest(StrictModel):
+    """Read-only query for the governed database-discovery inventory.
+
+    Tier-2: schema/connection inventory is a reconnaissance-grade map of where
+    the fleet's data and credentials live, so the cap is gated above tier-0 even
+    though it performs no mutation. Every field is optional and bounded.
+    """
+
+    limit: int = Field(default=500, ge=1, le=1000)
+    scan_id: int | None = Field(default=None, ge=1)
+    include_schema: bool = True
+
+
 class ScanCancelRequest(StrictModel):
     """Auditable cancellation request."""
 
@@ -72,8 +86,32 @@ class ScanAcceptedResponse(BaseModel):
     accepted_at: str
 
 
+class ErrorCode(StrEnum):
+    BAD_REQUEST = "bad_request"
+    UNAUTHORIZED = "unauthorized"
+    ACCESS_DENIED = "access_denied"
+    NOT_FOUND = "not_found"
+    CONFLICT = "conflict"
+    PAYLOAD_TOO_LARGE = "payload_too_large"
+    VALIDATION_FAILED = "validation_failed"
+    RATE_LIMITED = "rate_limited"
+    INTERNAL_ERROR = "internal_error"
+    UNAVAILABLE = "unavailable"
+    UPSTREAM_TIMEOUT = "upstream_timeout"
+    ERROR = "error"
+    ACTION_DISABLED = "action_disabled"
+    DATABASE_UNAVAILABLE = "database_unavailable"
+    INVALID_CONTENT_LENGTH = "invalid_content_length"
+    PATH_REJECTED = "path_rejected"
+    QUARANTINE_INCOMPLETE = "quarantine_incomplete"
+    REQUEST_TOO_LARGE = "request_too_large"
+    SCAN_ALREADY_RUNNING = "scan_already_running"
+    SCAN_NOT_ACTIVE = "scan_not_active"
+    UNKNOWN_QUERY_PARAMETER = "unknown_query_parameter"
+
+
 class ErrorResponse(BaseModel):
     api_version: str = "2.1"
-    error: str
+    error: ErrorCode
     detail: str
     request_id: str | None = None

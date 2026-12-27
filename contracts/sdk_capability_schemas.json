@@ -1,5 +1,170 @@
 {
   "capabilities": {
+    "echo.drivescan.secrets": {
+      "method": "POST",
+      "path": "/api/secrets",
+      "danger_tier": 2,
+      "required_scope": "tier:2",
+      "registration": "pending_broker_signature",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scan_id"],
+        "properties": {
+          "scan_id": {"type": "integer", "minimum": 1},
+          "limit": {"type": "integer", "minimum": 1, "maximum": 1000}
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["findings"],
+        "properties": {
+          "findings": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["provider", "line", "length_bucket"],
+              "properties": {
+                "provider": {"enum": ["openai_key", "anthropic_key", "google_key", "github_token",
+                  "xai_key", "jwt_token", "private_key", "api_key_generic", "password", "secret",
+                  "aws_key", "huggingface_token", "ssn", "cloudflare_r2", "unknown"]},
+                "line": {"type": ["integer", "null"], "minimum": 1},
+                "length_bucket": {"enum": ["<16", "16-31", "32-63", "64+", "unknown"]}
+              }
+            }
+          }
+        }
+      }
+    },
+    "echo.drivescan.functions": {
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "min_quality": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "scan_id": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "method": "GET",
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "const": "2.1"
+          },
+          "count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "functions": {
+            "type": "array"
+          },
+          "scan_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "total": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "api_version",
+          "scan_id",
+          "functions",
+          "count",
+          "total"
+        ],
+        "type": "object"
+      },
+      "path": "/api/functions"
+    },
+    "echo.drivescan.databases": {
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "scan_id": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "include_schema": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "method": "POST",
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "const": "2.1"
+          },
+          "scan_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "databases": {
+            "type": "array"
+          },
+          "connections": {
+            "type": "array"
+          },
+          "database_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "connection_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "database_total": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "connection_total": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "api_version",
+          "scan_id",
+          "databases",
+          "connections",
+          "database_count",
+          "connection_count",
+          "database_total",
+          "connection_total"
+        ],
+        "type": "object"
+      },
+      "path": "/api/databases"
+    },
     "echo.drivescan.cancel": {
       "input_schema": {
         "additionalProperties": false,
@@ -726,7 +891,29 @@
             ]
           },
           "drives": {
-            "type": "string"
+            "type": "array",
+            "description": "Redacted scan targets. Raw absolute paths must never cross this boundary; each entry is an opaque path_id plus a non-sensitive display label.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path_id": {
+                  "type": "string"
+                },
+                "display_path": {
+                  "type": "string"
+                },
+                "drive": {
+                  "type": "string"
+                },
+                "protected": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "path_id",
+                "display_path"
+              ]
+            }
           },
           "duration_seconds": {
             "minimum": 0,
@@ -950,7 +1137,29 @@
             ]
           },
           "drives": {
-            "type": "string"
+            "type": "array",
+            "description": "Redacted scan targets. Raw absolute paths must never cross this boundary; each entry is an opaque path_id plus a non-sensitive display label.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path_id": {
+                  "type": "string"
+                },
+                "display_path": {
+                  "type": "string"
+                },
+                "drive": {
+                  "type": "string"
+                },
+                "protected": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "path_id",
+                "display_path"
+              ]
+            }
           },
           "duration_seconds": {
             "minimum": 0,

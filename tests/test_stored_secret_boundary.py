@@ -110,3 +110,15 @@ def test_secrets_contract_requires_tier_two_and_has_no_unsigned_route(tmp_path):
     from tests.tier2_client import SignedTestClient
     with SignedTestClient(client.app) as signed:
         assert signed.post(cap["path"], json={"scan_id": 1}).status_code == 404
+
+
+
+def test_null_definition_preserves_schema_identity(tmp_path):
+    db = IntelligenceDB(tmp_path / "fixture.db")
+    scan_id = db.create_scan([str(tmp_path)], "INTEL_FAST")
+    db.store_library_batch(scan_id, {"schemas": [{
+        "name": "example", "schema_type": "class", "file_path": "example.py", "definition": None
+    }]})
+    with db._connect() as conn:
+        row = conn.execute("SELECT name, definition FROM lib_schemas WHERE scan_id=?", (scan_id,)).fetchone()
+    assert row is not None and tuple(row) == ("example", "")

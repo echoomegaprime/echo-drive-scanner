@@ -13,7 +13,7 @@ import ast
 import hashlib
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, overload
 
 SUPPORTED_LANGUAGES = {
     ".py": "python",
@@ -257,6 +257,14 @@ def stored_length_bucket(value: str | None) -> str:
     return match.group(1) if match else "unknown"
 
 
+@overload
+def scrub_source(text: str) -> str: ...
+
+
+@overload
+def scrub_source(text: None) -> None: ...
+
+
 def scrub_source(text: str | None) -> str | None:
     """Remove credential literals from excerpts before truncation or persistence."""
     if not text:
@@ -275,6 +283,14 @@ _SECRETLIKE = re.compile(
     | ^["']?[A-Za-z0-9+/=_-]{32,}["']?$                       # long opaque blob
     """
 )
+
+
+@overload
+def scrub_config(key: str, value: str) -> str: ...
+
+
+@overload
+def scrub_config(key: str, value: None) -> None: ...
 
 
 def scrub_config(key: str, value: str | None) -> str | None:

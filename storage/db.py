@@ -1853,7 +1853,7 @@ class IntelligenceDB:
                             s["schema_type"],
                             s.get("language", ""),
                             s["file_path"],
-                            scrub_source(s.get("definition", ""))[:500],
+                            (scrub_source(s.get("definition")) or "")[:500],
                             scan_id,
                         ),
                     )

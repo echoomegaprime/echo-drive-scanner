@@ -294,8 +294,9 @@ def _oldest_running_scan_id(db: IntelligenceDB) -> int | None:
     """
     try:
         for scan in db.list_scans(limit=50):
-            if getattr(scan, "status", "") == "running" and getattr(scan, "id", None):
-                return int(scan.id)
+            scan_id = getattr(scan, "id", None)
+            if getattr(scan, "status", "") == "running" and scan_id:
+                return int(scan_id)
     except Exception as exc:
         logger.opt(exception=exc).warning("Unable to inspect persisted scan state")
     return None

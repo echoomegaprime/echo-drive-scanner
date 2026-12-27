@@ -94,7 +94,7 @@ def _protected_rules(configured: tuple[str, ...]) -> tuple[tuple[str, ...], tupl
     return tuple(roots), tuple(patterns)
 
 
-def is_public_inventory_path(path: str) -> bool:
+def is_public_inventory_path(path: object) -> bool:
     """Match stored paths lexically, including paths collected on a different OS."""
     if not isinstance(path, str):
         return False

@@ -24,8 +24,11 @@ if (-not $env:DRIVESCAN_PROTECTED_PATHS) {
 }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $repo 'logs') | Out-Null
-Start-Process -FilePath $py `
+$service = Start-Process -FilePath $py -Wait -PassThru `
   -ArgumentList '-m','uvicorn','dashboard.server:app','--host',$env:DRIVESCAN_HOST,'--port',$env:DRIVESCAN_PORT `
   -WorkingDirectory $repo -WindowStyle Hidden `
   -RedirectStandardOutput (Join-Path $repo 'logs\service_out.log') `
   -RedirectStandardError  (Join-Path $repo 'logs\service_err.log')
+if ($service.ExitCode -ne 0) {
+  throw "Intelligent Drive Scanner exited with code $($service.ExitCode)"
+}
